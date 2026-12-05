@@ -10,13 +10,15 @@
 	},
 
 	// Features to add to the dev container. More info: https://containers.dev/features.
-	// "features": {},
+	"features": {
+		"ghcr.io/devcontainers/features/github-cli:1": {}
+	},
 
 	// Use 'forwardPorts' to make a list of ports inside the container available locally.
 	"forwardPorts": [4200],
 
 	// Uncomment the next line to run commands after the container is created.
-	"postCreateCommand": "cd app && npm install"
+	"postCreateCommand": "cd app && yarn install"
 
 	// Configure tool-specific properties.
 	// "customizations": {},
