@@ -1,8 +1,16 @@
+:host {
+    display: block;
+    width: 100%;
+}
+
 .tracker {
     font-family: sans-serif;
+    width: 100%;
     max-width: 680px;
     margin: 30px auto;
     padding: 0 20px;
+    box-sizing: border-box;
+    overflow-x: clip;
 
     .stats-grid {
         display: grid;
@@ -14,6 +22,8 @@
             display: flex;
             flex-direction: column;
             align-items: center;
+            text-align: center;
+            min-width: 0;
             padding: 12px;
             border: 1px solid #2d3748;
             border-radius: 10px;
@@ -22,6 +32,7 @@
             .stat-value {
                 font-size: 1.25rem;
                 font-weight: 700;
+                word-break: break-word;
             }
 
             .stat-label {
@@ -52,6 +63,10 @@
     }
 
     .meta-pill {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        overflow-wrap: anywhere;
         font-size: 0.78rem;
         padding: 2px 7px;
         border-radius: 999px;
@@ -76,6 +91,7 @@
         text-align: center;
         margin: 12px 0 8px;
         font-size: 0.85rem;
+        line-height: 1.5;
         opacity: 0.75;
     }
 
@@ -164,6 +180,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 10px;
             padding: 8px 10px;
             border: 1px solid #2d3748;
             border-radius: 6px;
@@ -173,6 +190,9 @@
                 display: flex;
                 flex-direction: column;
                 gap: 2px;
+                min-width: 0;
+                flex: 1;
+                overflow-wrap: anywhere;
 
                 .passkey-date {
                     opacity: 0.75;
@@ -182,6 +202,8 @@
 
             .card-actions {
                 display: flex;
+                flex-wrap: wrap;
+                flex-shrink: 0;
                 gap: 6px;
             }
         }
@@ -218,6 +240,9 @@
                 padding: 8px;
                 border-radius: 8px;
                 image-rendering: pixelated;
+                max-width: 100%;
+                height: auto;
+                box-sizing: border-box;
             }
         }
 
@@ -232,8 +257,10 @@
 
     .session-bar {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
+        gap: 10px;
         padding: 10px 14px;
         margin-bottom: 16px;
         border: 1px solid #2d3748;
@@ -242,6 +269,7 @@
 
         .session-actions {
             display: flex;
+            flex-wrap: wrap;
             gap: 8px;
         }
     }
@@ -251,6 +279,7 @@
         margin: 10px 0;
         border-radius: 6px;
         font-size: 0.9rem;
+        overflow-wrap: break-word;
 
         &.error-banner {
             background: rgba(220, 38, 38, 0.15);
@@ -282,6 +311,7 @@
         padding: 9px 10px;
         margin: 5px 0;
         width: 100%;
+        min-width: 0;
         box-sizing: border-box;
         border-radius: 6px;
     }
@@ -290,6 +320,7 @@
         border: 1px solid #4a5568;
         background: rgba(128, 128, 128, 0.06);
         color: inherit;
+        max-width: 100%;
 
         &.iata-input {
             text-transform: uppercase;
@@ -302,6 +333,7 @@
         border: none;
         cursor: pointer;
         font-weight: bold;
+        touch-action: manipulation;
         transition: background 0.15s ease;
 
         &:hover:not(:disabled) {
@@ -396,24 +428,15 @@
             opacity: 0.75;
         }
 
-        .meta-pill {
-            font-size: 0.78rem;
-            padding: 2px 7px;
-            border-radius: 999px;
-            border: 1px solid #4a5568;
-
-            &.distance-pill {
-                border-color: #0070f3;
-            }
-        }
-
         .card-actions {
             display: flex;
+            flex-shrink: 0;
             gap: 6px;
         }
 
         .airport-details {
             margin: 4px 0;
+            overflow-wrap: break-word;
 
             .location-text {
                 opacity: 0.8;
@@ -422,12 +445,15 @@
         }
 
         .visit-meta {
+            display: block;
             opacity: 0.75;
+            overflow-wrap: break-word;
         }
 
         .visit-notes {
             margin: 8px 0 0;
             font-size: 0.92rem;
+            overflow-wrap: break-word;
         }
     }
 
@@ -435,5 +461,224 @@
         margin: 16px 0;
         border: 0;
         border-top: 1px solid #4a5568;
+    }
+
+    @media (max-width: 768px) {
+        margin: 16px auto;
+        padding: 0 12px;
+
+        h2 {
+            font-size: 1.3rem;
+            margin: 18px 0 10px;
+        }
+
+        h3 {
+            font-size: 1.1rem;
+        }
+
+        h4 {
+            font-size: 0.98rem;
+        }
+
+        .stats-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+
+            .stat-card {
+                padding: 10px 8px;
+
+                .stat-value {
+                    font-size: 1.05rem;
+                }
+
+                .stat-label {
+                    font-size: 0.75rem;
+                }
+            }
+        }
+
+        .stats-breakdown {
+            margin-bottom: 18px;
+        }
+
+        .auth-panel,
+        .security-panel {
+            padding: 12px;
+            margin-bottom: 18px;
+        }
+
+        .form-row,
+        .passkey-enroll-row,
+        .api-key-create-row,
+        .totp-setup-box .totp-verify-row {
+            grid-template-columns: 1fr;
+            gap: 0;
+        }
+
+        .oauth-grid {
+            grid-template-columns: 1fr;
+            gap: 8px;
+
+            .oauth-btn {
+                min-height: 44px;
+                padding: 10px 12px;
+            }
+        }
+
+        .form-actions,
+        .filter-actions {
+            flex-direction: column;
+            gap: 6px;
+
+            button {
+                margin: 2px 0;
+            }
+        }
+
+        input {
+            font-size: 16px;
+            min-height: 44px;
+            padding: 10px 12px;
+        }
+
+        button {
+            min-height: 44px;
+            padding: 10px 12px;
+            font-size: 0.92rem;
+
+            &.small-btn {
+                min-height: 36px;
+                padding: 6px 10px;
+                font-size: 0.82rem;
+            }
+        }
+
+        .session-bar {
+            flex-direction: column;
+            align-items: stretch;
+            padding: 10px 12px;
+
+            .session-actions {
+                width: 100%;
+                gap: 6px;
+
+                button.small-btn {
+                    flex: 1 1 auto;
+                    text-align: center;
+                }
+            }
+        }
+
+        .password-actions-row,
+        .section-header-row {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+        }
+
+        .checkbox-label {
+            white-space: normal;
+            min-height: 36px;
+
+            input[type='checkbox'] {
+                min-height: 18px;
+                min-width: 18px;
+                flex-shrink: 0;
+            }
+        }
+
+        .passkey-list .passkey-item {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+            padding: 10px;
+
+            .card-actions {
+                width: 100%;
+
+                button.small-btn {
+                    flex: 1 1 auto;
+                    text-align: center;
+                }
+            }
+
+            > button.small-btn {
+                width: 100%;
+                text-align: center;
+            }
+        }
+
+        .visit-card {
+            padding: 12px;
+
+            .visit-header {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+            }
+
+            .route-badges {
+                gap: 5px;
+            }
+
+            .card-actions {
+                width: 100%;
+
+                button.small-btn {
+                    flex: 1 1 0;
+                    text-align: center;
+                }
+            }
+
+            .airport-details .location-text {
+                font-size: 0.85rem;
+            }
+
+            .visit-meta {
+                font-size: 0.78rem;
+                line-height: 1.4;
+            }
+
+            .visit-notes {
+                font-size: 0.88rem;
+                line-height: 1.45;
+            }
+        }
+    }
+
+    @media (max-width: 400px) {
+        margin: 12px auto;
+        padding: 0 8px;
+
+        .stats-grid {
+            gap: 6px;
+
+            .stat-card {
+                padding: 8px 6px;
+
+                .stat-value {
+                    font-size: 0.95rem;
+                }
+
+                .stat-label {
+                    font-size: 0.72rem;
+                }
+            }
+        }
+
+        .auth-panel,
+        .security-panel,
+        .visit-card {
+            padding: 10px;
+        }
+
+        .totp-setup-box {
+            padding: 10px;
+            font-size: 0.85rem;
+
+            .qr-container img {
+                max-width: 160px;
+            }
+        }
     }
 }

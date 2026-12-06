@@ -52,8 +52,8 @@
             }
             <form (ngSubmit)="onLogin()">
                 <div class="form-row">
-                    <input type="text" name="loginUsername" [(ngModel)]="loginUsername" placeholder="Username (e.g., CharlieM312)" required>
-                    <input type="password" name="loginPassword" [(ngModel)]="loginPassword" placeholder="Password">
+                    <input type="text" name="loginUsername" [(ngModel)]="loginUsername" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Username (e.g., CharlieM312)" required>
+                    <input type="password" name="loginPassword" [(ngModel)]="loginPassword" autocomplete="current-password" placeholder="Password">
                 </div>
                 <input
                     type="text"
@@ -243,6 +243,9 @@
                         type="text"
                         name="newUsernameInput"
                         [(ngModel)]="newUsernameInput"
+                        autocapitalize="none"
+                        autocorrect="off"
+                        spellcheck="false"
                         [placeholder]="'Change Username (currently ' + loggedInUser + ')'">
                     <button type="button" class="secondary" (click)="updateOwnUsername()">
                         Update Username
@@ -470,6 +473,7 @@
                         type="number"
                         name="newApiKeyExpiresDays"
                         [(ngModel)]="newApiKeyExpiresDays"
+                        inputmode="numeric"
                         min="1"
                         max="3650"
                         placeholder="Expires (days)">
@@ -528,11 +532,11 @@
 
         <form (ngSubmit)="onSubmit()">
             <div class="form-row">
-                <input type="text" name="originIata" [(ngModel)]="originIata" maxlength="3" class="iata-input" placeholder="Origin IATA (Optional, e.g., LHR)">
-                <input type="text" name="iataCode" [(ngModel)]="iataCode" maxlength="3" class="iata-input" placeholder="Destination / Visited IATA (e.g., HAM)" required>
+                <input type="text" name="originIata" [(ngModel)]="originIata" maxlength="3" autocapitalize="characters" autocomplete="off" spellcheck="false" class="iata-input" placeholder="Origin IATA (Optional, e.g., LHR)">
+                <input type="text" name="iataCode" [(ngModel)]="iataCode" maxlength="3" autocapitalize="characters" autocomplete="off" spellcheck="false" class="iata-input" placeholder="Destination / Visited IATA (e.g., HAM)" required>
             </div>
             <div class="form-row">
-                <input type="text" name="flightNumber" [(ngModel)]="flightNumber" placeholder="Flight # (Optional, e.g., BA968)">
+                <input type="text" name="flightNumber" [(ngModel)]="flightNumber" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Flight # (Optional, e.g., BA968)">
                 <input type="date" name="visitDate" [(ngModel)]="visitDate" required>
             </div>
             <div class="form-row">
@@ -553,7 +557,7 @@
 
     <h2>Logged Visits ({{ visits.length }})</h2>
     <form class="filter-form" (ngSubmit)="loadUserVisits()">
-        <input type="text" name="filterUsername" [(ngModel)]="filterUsername" placeholder="Filter by Username (e.g., CharlieM312)">
+        <input type="text" name="filterUsername" [(ngModel)]="filterUsername" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Filter by Username (e.g., CharlieM312)">
         <div class="filter-actions">
             <button type="submit">Load User Visits</button>
             <button type="button" class="secondary" (click)="clearUserFilter()">Show All</button>
