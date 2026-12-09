@@ -130,20 +130,22 @@ export class TrackerComponent implements OnInit, OnDestroy {
     private readonly webauthnRegisterVerifyUrl = '/api/webauthn/register-verify';
     private readonly webauthnLoginOptionsUrl = '/api/webauthn/login-options';
     private readonly webauthnLoginVerifyUrl = '/api/webauthn/login-verify';
-    private readonly tokenStorageKey = 'tracker_session_token';
+    private readonly legacyTokenStorageKey = 'tracker_session_token';
     private readonly userStorageKey = 'tracker_username';
     private readonly adminStorageKey = 'tracker_is_admin';
     private readonly oauthModeStorageKey = 'tracker_oauth_mode';
     private readonly oauthProviderStorageKey = 'tracker_oauth_provider';
     private readonly reCaptchaSiteKey = '6LcFGiwuAAAAAFMGjXiXaqEilTTODLbSAXiqYBRI';
+    private readonly csrfHeaderValue = 'XMLHttpRequest';
     private subscriber = new Subscription();
+    private sessionEpoch = 0;
 
     readonly oauthProviders = ['github', 'google', 'microsoft'];
 
     loginUsername = '';
     loginPassword = '';
     totpCode = '';
-    sessionToken = '';
+    authenticated = false;
     loggedInUser = '';
     isAdmin = false;
     pendingApprovalMessage = '';
@@ -211,7 +213,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
         }
 
         if (typeof localStorage !== 'undefined') {
-            this.sessionToken = localStorage.getItem(this.tokenStorageKey) || '';
+            // Purge any legacy bearer token from JS-accessible storage
+            localStorage.removeItem(this.legacyTokenStorageKey);
             this.loggedInUser = localStorage.getItem(this.userStorageKey) || '';
             this.isAdmin =
                 localStorage.getItem(this.adminStorageKey) === 'true' ||
@@ -234,15 +237,21 @@ export class TrackerComponent implements OnInit, OnDestroy {
             })
         );
 
+        let hasOAuthCallback = false;
         if (typeof window !== 'undefined') {
             this.initRecaptcha();
             if (window.location?.search?.includes('code=')) {
+                hasOAuthCallback = true;
                 void this.handleOAuthCallback(window.location.search);
             } else if (window.location?.hash?.includes('id_token=')) {
+                hasOAuthCallback = true;
                 void this.handleOAuthCallback(window.location.hash.replace(/^#/, '?'));
             }
         }
 
+        if (!hasOAuthCallback) {
+            void this.restoreSession();
+        }
         void this.loadVisits();
         void this.loadStats();
     }
@@ -252,15 +261,42 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     get isAuthenticated(): boolean {
-        return Boolean(this.sessionToken);
+        return this.authenticated;
     }
 
-    private getRequestHeaders(extraHeaders: Record<string, string> = {}): Record<string, string> {
+    private getRequestHeaders(
+        extraHeaders: Record<string, string> = {},
+        includeCsrfHeader = false
+    ): Record<string, string> {
         const headers: Record<string, string> = { ...extraHeaders };
+        if (includeCsrfHeader) {
+            headers['X-Requested-With'] = this.csrfHeaderValue;
+        }
         if (this.d1Bookmark) {
             headers['x-d1-bookmark'] = this.d1Bookmark;
         }
         return headers;
+    }
+
+    private buildApiRequestInit(
+        method: string,
+        extraHeaders: Record<string, string> = {},
+        body?: string
+    ): RequestInit {
+        const upperMethod = method.toUpperCase();
+        const isStateChanging = upperMethod !== 'GET' && upperMethod !== 'HEAD';
+        const headers = this.getRequestHeaders(extraHeaders, isStateChanging);
+        const init: RequestInit = {
+            method: upperMethod,
+            credentials: 'same-origin'
+        };
+        if (Object.keys(headers).length > 0) {
+            init.headers = headers;
+        }
+        if (body !== undefined) {
+            init.body = body;
+        }
+        return init;
     }
 
     private captureBookmark(res: Response): void {
@@ -270,8 +306,90 @@ export class TrackerComponent implements OnInit, OnDestroy {
         }
     }
 
-    private saveSession(token: string, username: string, isAdminFlag?: boolean): void {
-        this.sessionToken = token;
+    private isSuccessfulAuthResponse(res: Response, body: Record<string, unknown>): boolean {
+        return (
+            res.ok &&
+            (body['authenticated'] === true ||
+                body['success'] === true ||
+                typeof body['username'] === 'string' ||
+                typeof body['token'] === 'string')
+        );
+    }
+
+    async restoreSession(): Promise<void> {
+        const epoch = this.sessionEpoch;
+        try {
+            const headers = this.getRequestHeaders();
+            const res = await fetch(this.twoFaStatusUrl, {
+                credentials: 'same-origin',
+                ...(Object.keys(headers).length > 0 ? { headers } : {})
+            });
+            if (this.sessionEpoch !== epoch) return;
+
+            if (res.status === 401 || res.status === 403) {
+                this.clearSession();
+                return;
+            }
+            if (!res.ok) return;
+
+            this.captureBookmark(res);
+            const body = (await res.json()) as Record<string, unknown>;
+            if (this.sessionEpoch !== epoch) return;
+
+            const resolvedUser =
+                typeof body['username'] === 'string' && body['username']
+                    ? body['username']
+                    : this.loggedInUser;
+            this.authenticated = true;
+            if (resolvedUser) {
+                this.loggedInUser = resolvedUser;
+            }
+            this.applyTwoFaStatus(body);
+            if (typeof localStorage !== 'undefined') {
+                if (this.loggedInUser) {
+                    localStorage.setItem(this.userStorageKey, this.loggedInUser);
+                }
+                localStorage.setItem(this.adminStorageKey, this.isAdmin ? 'true' : 'false');
+            }
+        } catch {
+            // Non-blocking session probe
+        } finally {
+            this.cdr.detectChanges();
+        }
+    }
+
+    private applyTwoFaStatus(body: Record<string, unknown>): void {
+        const rawPasskeys = Array.isArray(body['passkeys'])
+            ? (body['passkeys'] as Record<string, unknown>[])
+            : [];
+        this.passkeys = rawPasskeys
+            .filter(p => typeof p['credential_id'] === 'string')
+            .map((p, index) => ({
+                id: typeof p['id'] === 'number' ? p['id'] : index + 1,
+                credentialId: p['credential_id'] as string,
+                label:
+                    typeof p['label'] === 'string' && p['label']
+                        ? p['label']
+                        : `Security Key #${index + 1}`,
+                createdAt: typeof p['created_at'] === 'string' ? p['created_at'] : ''
+            }));
+        if (typeof body['has_password'] === 'boolean') {
+            this.hasPassword = body['has_password'];
+        }
+        this.totpEnabled = Boolean(body['totp_enabled']);
+        this.webauthnEnabled = Boolean(body['webauthn_enabled']) || this.passkeys.length > 0;
+        this.oauthAccounts = this.mapOAuthAccounts(body['oauth_accounts']);
+        if (typeof body['is_admin'] === 'boolean') {
+            this.isAdmin = body['is_admin'];
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(this.adminStorageKey, this.isAdmin ? 'true' : 'false');
+            }
+        }
+    }
+
+    private saveSession(username: string, isAdminFlag?: boolean): void {
+        this.sessionEpoch += 1;
+        this.authenticated = true;
         this.loggedInUser = username;
         this.isAdmin = Boolean(isAdminFlag) || username.toLowerCase() === 'charliem312';
         this.loginPassword = '';
@@ -280,14 +398,15 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.pendingApprovalMessage = '';
 
         if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(this.tokenStorageKey, this.sessionToken);
+            localStorage.removeItem(this.legacyTokenStorageKey);
             localStorage.setItem(this.userStorageKey, this.loggedInUser);
             localStorage.setItem(this.adminStorageKey, this.isAdmin ? 'true' : 'false');
         }
     }
 
     private clearSession(): void {
-        this.sessionToken = '';
+        this.sessionEpoch += 1;
+        this.authenticated = false;
         this.loggedInUser = '';
         this.isAdmin = false;
         this.editingVisitId = null;
@@ -318,7 +437,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.totpSetupUri = '';
         this.totpQrDataUrl = '';
         if (typeof localStorage !== 'undefined') {
-            localStorage.removeItem(this.tokenStorageKey);
+            localStorage.removeItem(this.legacyTokenStorageKey);
             localStorage.removeItem(this.userStorageKey);
             localStorage.removeItem(this.adminStorageKey);
         }
@@ -387,23 +506,24 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 payload['recaptcha_token'] = recaptchaToken;
             }
 
-            const res = await fetch(this.loginUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json'
-                }),
-                body: JSON.stringify(payload)
-            });
+            const res = await fetch(
+                this.loginUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(payload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
 
-            if (res.ok && typeof body['token'] === 'string') {
+            if (this.isSuccessfulAuthResponse(res, body)) {
                 const resolvedUser =
                     typeof body['username'] === 'string' && body['username']
                         ? body['username']
                         : trimmedUser;
-                this.saveSession(body['token'], resolvedUser, Boolean(body['is_admin']));
+                this.saveSession(resolvedUser, Boolean(body['is_admin']));
             } else if (body['pending_approval'] === true || body['status'] === 'pending') {
                 this.pendingApprovalMessage =
                     typeof body['error'] === 'string' && body['error']
@@ -429,16 +549,17 @@ export class TrackerComponent implements OnInit, OnDestroy {
             const token = await this.getRecaptchaToken('login');
             if (!token) return;
             try {
-                await fetch('/api/recaptcha/assess', {
-                    method: 'POST',
-                    headers: this.getRequestHeaders({
-                        ['Content-Type']: 'application/json'
-                    }),
-                    body: JSON.stringify({
-                        ['recaptcha_token']: token,
-                        action: 'login'
-                    })
-                });
+                await fetch(
+                    '/api/recaptcha/assess',
+                    this.buildApiRequestInit(
+                        'POST',
+                        { ['Content-Type']: 'application/json' },
+                        JSON.stringify({
+                            ['recaptcha_token']: token,
+                            action: 'login'
+                        })
+                    )
+                );
             } catch {
                 // Non-blocking initial reCAPTCHA assessment
             }
@@ -513,13 +634,14 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 payload['recaptcha_token'] = recaptchaToken;
             }
 
-            const res = await fetch(this.registerUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json'
-                }),
-                body: JSON.stringify(payload)
-            });
+            const res = await fetch(
+                this.registerUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(payload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
@@ -560,6 +682,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
             const res = await fetch(
                 `${this.oauthProvidersUrl}?provider=${encodeURIComponent(provider)}&redirect_uri=${encodeURIComponent(redirectUri)}`,
                 {
+                    credentials: 'same-origin',
                     headers: this.getRequestHeaders()
                 }
             );
@@ -662,28 +785,32 @@ export class TrackerComponent implements OnInit, OnDestroy {
             ['redirect_uri']: redirectUri
         };
 
-        if (mode === 'link' && this.sessionToken) {
+        if (mode === 'link') {
             this.showUserSettings = true;
             this.securityError = '';
             this.securityMessage = '';
-            void this.loadTwoFaStatus();
 
             try {
-                const res = await fetch(this.oauthLinkUrl, {
-                    method: 'POST',
-                    headers: this.getRequestHeaders({
-                        ['Content-Type']: 'application/json',
-                        ['Authorization']: `Bearer ${this.sessionToken}`
-                    }),
-                    body: JSON.stringify(callbackPayload)
-                });
+                const res = await fetch(
+                    this.oauthLinkUrl,
+                    this.buildApiRequestInit(
+                        'POST',
+                        { ['Content-Type']: 'application/json' },
+                        JSON.stringify(callbackPayload)
+                    )
+                );
 
                 this.captureBookmark(res);
                 const body = (await res.json()) as Record<string, unknown>;
                 if (res.ok) {
+                    this.authenticated = true;
                     this.oauthAccounts = this.mapOAuthAccounts(body['oauth_accounts']);
                     this.securityMessage = `Linked ${provider} account.`;
+                    void this.loadTwoFaStatus();
                 } else {
+                    if (res.status === 401) {
+                        this.clearSession();
+                    }
                     this.securityError =
                         typeof body['error'] === 'string'
                             ? body['error']
@@ -702,13 +829,14 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.pendingApprovalMessage = '';
 
         try {
-            const res = await fetch(this.oauthLoginUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json'
-                }),
-                body: JSON.stringify(callbackPayload)
-            });
+            const res = await fetch(
+                this.oauthLoginUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(callbackPayload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
@@ -720,12 +848,12 @@ export class TrackerComponent implements OnInit, OnDestroy {
                         : typeof body['error'] === 'string' && body['error']
                           ? body['error']
                           : `Your ${provider} account has been registered and is awaiting admin approval before you can sign in.`;
-            } else if (res.ok && typeof body['token'] === 'string') {
+            } else if (this.isSuccessfulAuthResponse(res, body)) {
                 const resolvedUser =
                     typeof body['username'] === 'string' && body['username']
                         ? body['username']
                         : 'OAuthUser';
-                this.saveSession(body['token'], resolvedUser, Boolean(body['is_admin']));
+                this.saveSession(resolvedUser, Boolean(body['is_admin']));
             } else {
                 this.authError =
                     typeof body['error'] === 'string' && body['error']
@@ -785,13 +913,14 @@ export class TrackerComponent implements OnInit, OnDestroy {
         }
 
         try {
-            const res = await fetch(this.oauthLoginUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json'
-                }),
-                body: JSON.stringify(payload)
-            });
+            const res = await fetch(
+                this.oauthLoginUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(payload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
@@ -803,12 +932,12 @@ export class TrackerComponent implements OnInit, OnDestroy {
                         : typeof body['error'] === 'string' && body['error']
                           ? body['error']
                           : 'Your OAuth account has been registered and is awaiting admin approval before you can sign in.';
-            } else if (res.ok && typeof body['token'] === 'string') {
+            } else if (this.isSuccessfulAuthResponse(res, body)) {
                 const resolvedUser =
                     typeof body['username'] === 'string' && body['username']
                         ? body['username']
                         : identity;
-                this.saveSession(body['token'], resolvedUser, Boolean(body['is_admin']));
+                this.saveSession(resolvedUser, Boolean(body['is_admin']));
             } else {
                 this.authError =
                     typeof body['error'] === 'string' && body['error']
@@ -841,16 +970,17 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.authError = '';
 
         try {
-            const optionsRes = await fetch(this.webauthnLoginOptionsUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json'
-                }),
-                body: JSON.stringify({
-                    username: trimmedUser,
-                    password: this.loginPassword || undefined
-                })
-            });
+            const optionsRes = await fetch(
+                this.webauthnLoginOptionsUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({
+                        username: trimmedUser,
+                        password: this.loginPassword || undefined
+                    })
+                )
+            );
 
             this.captureBookmark(optionsRes);
             const optionsBody = (await optionsRes.json()) as Record<string, unknown>;
@@ -894,29 +1024,30 @@ export class TrackerComponent implements OnInit, OnDestroy {
             }
 
             const assertionResponse = assertion.response as AuthenticatorAssertionResponse;
-            const verifyRes = await fetch(this.webauthnLoginVerifyUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json'
-                }),
-                body: JSON.stringify({
-                    username: trimmedUser,
-                    ['credential_id']: assertion.id,
-                    ['authenticator_data']: this.bufferToBase64Url(assertionResponse.authenticatorData),
-                    ['client_data_json']: this.bufferToBase64Url(assertionResponse.clientDataJSON),
-                    signature: this.bufferToBase64Url(assertionResponse.signature)
-                })
-            });
+            const verifyRes = await fetch(
+                this.webauthnLoginVerifyUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({
+                        username: trimmedUser,
+                        ['credential_id']: assertion.id,
+                        ['authenticator_data']: this.bufferToBase64Url(assertionResponse.authenticatorData),
+                        ['client_data_json']: this.bufferToBase64Url(assertionResponse.clientDataJSON),
+                        signature: this.bufferToBase64Url(assertionResponse.signature)
+                    })
+                )
+            );
 
             this.captureBookmark(verifyRes);
             const verifyBody = (await verifyRes.json()) as Record<string, unknown>;
 
-            if (verifyRes.ok && typeof verifyBody['token'] === 'string') {
+            if (this.isSuccessfulAuthResponse(verifyRes, verifyBody)) {
                 const resolvedUser =
                     typeof verifyBody['username'] === 'string' && verifyBody['username']
                         ? verifyBody['username']
                         : trimmedUser;
-                this.saveSession(verifyBody['token'], resolvedUser, Boolean(verifyBody['is_admin']));
+                this.saveSession(resolvedUser, Boolean(verifyBody['is_admin']));
             } else {
                 this.authError =
                     typeof verifyBody['error'] === 'string'
@@ -941,46 +1072,21 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async loadTwoFaStatus(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         try {
-            const res = await fetch(this.twoFaStatusUrl, {
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(this.twoFaStatusUrl, this.buildApiRequestInit('GET'));
+            if (res.status === 401) {
+                this.clearSession();
+                return;
+            }
             if (!res.ok) return;
             this.captureBookmark(res);
 
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
-            const rawPasskeys = Array.isArray(body['passkeys'])
-                ? (body['passkeys'] as Record<string, unknown>[])
-                : [];
-            this.passkeys = rawPasskeys
-                .filter(p => typeof p['credential_id'] === 'string')
-                .map((p, index) => ({
-                    id: typeof p['id'] === 'number' ? p['id'] : index + 1,
-                    credentialId: p['credential_id'] as string,
-                    label:
-                        typeof p['label'] === 'string' && p['label']
-                            ? p['label']
-                            : `Security Key #${index + 1}`,
-                    createdAt: typeof p['created_at'] === 'string' ? p['created_at'] : ''
-                }));
-            if (typeof body['has_password'] === 'boolean') {
-                this.hasPassword = body['has_password'];
-            }
-            this.totpEnabled = Boolean(body['totp_enabled']);
-            this.webauthnEnabled = Boolean(body['webauthn_enabled']) || this.passkeys.length > 0;
-            this.oauthAccounts = this.mapOAuthAccounts(body['oauth_accounts']);
-            if (typeof body['is_admin'] === 'boolean') {
-                this.isAdmin = body['is_admin'];
-                if (typeof localStorage !== 'undefined') {
-                    localStorage.setItem(this.adminStorageKey, this.isAdmin ? 'true' : 'false');
-                }
-            }
+            if (this.sessionEpoch !== epoch) return;
+            this.applyTwoFaStatus(body);
         } catch {
             // Non-blocking status check
         } finally {
@@ -994,9 +1100,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async linkOAuthProvider(provider: string): Promise<void> {
-        const currentToken = this.sessionToken;
         const cleanProvider = provider.toLowerCase().trim();
-        if (!currentToken || !cleanProvider) return;
+        if (!this.authenticated || !cleanProvider) return;
+        const epoch = this.sessionEpoch;
 
         if (
             cleanProvider === 'github' ||
@@ -1028,27 +1134,30 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.securityMessage = '';
 
         try {
-            const res = await fetch(this.oauthLinkUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify({
-                    provider: cleanProvider,
-                    ['provider_user_id']: identity,
-                    ['display_name']: identity
-                })
-            });
+            const res = await fetch(
+                this.oauthLinkUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({
+                        provider: cleanProvider,
+                        ['provider_user_id']: identity,
+                        ['display_name']: identity
+                    })
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.oauthAccounts = this.mapOAuthAccounts(body['oauth_accounts']);
                 this.securityMessage = `Linked ${cleanProvider} account.`;
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1062,9 +1171,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async unlinkOAuthProvider(provider: string): Promise<void> {
-        const currentToken = this.sessionToken;
         const cleanProvider = provider.toLowerCase().trim();
-        if (!currentToken || !cleanProvider) return;
+        if (!this.authenticated || !cleanProvider) return;
+        const epoch = this.sessionEpoch;
 
         this.securityError = '';
         this.securityMessage = '';
@@ -1072,22 +1181,20 @@ export class TrackerComponent implements OnInit, OnDestroy {
         try {
             const res = await fetch(
                 `${this.oauthLinkUrl}?provider=${encodeURIComponent(cleanProvider)}`,
-                {
-                    method: 'DELETE',
-                    headers: this.getRequestHeaders({
-                        ['Authorization']: `Bearer ${currentToken}`
-                    })
-                }
+                this.buildApiRequestInit('DELETE')
             );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.oauthAccounts = this.mapOAuthAccounts(body['oauth_accounts']);
                 this.securityMessage = `Unlinked ${cleanProvider} account.`;
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1108,22 +1215,21 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async loadAdminUsers(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
         this.adminError = '';
 
         try {
-            const res = await fetch(this.adminUsersUrl, {
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(this.adminUsersUrl, this.buildApiRequestInit('GET'));
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (!res.ok) {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.adminError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1158,8 +1264,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async updateUserStatus(username: string, status: string, role?: string): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !username) return;
+        if (!this.authenticated || !username) return;
+        const epoch = this.sessionEpoch;
         this.adminError = '';
         this.adminMessage = '';
 
@@ -1169,18 +1275,18 @@ export class TrackerComponent implements OnInit, OnDestroy {
         }
 
         try {
-            const res = await fetch(`${this.adminUsersUrl}/${encodeURIComponent(username)}`, {
-                method: 'PATCH',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify(payload)
-            });
+            const res = await fetch(
+                `${this.adminUsersUrl}/${encodeURIComponent(username)}`,
+                this.buildApiRequestInit(
+                    'PATCH',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(payload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 const target = this.adminUsers.find(u => u.username === username);
@@ -1195,6 +1301,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 this.pendingUserCount = this.adminUsers.filter(u => u.status === 'pending').length;
                 this.adminMessage = `User ${username} updated to ${status}.`;
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.adminError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1208,8 +1317,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async updateOwnUsername(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         const candidate = this.newUsernameInput.trim();
         if (!candidate) {
@@ -1227,20 +1336,20 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.securityMessage = '';
 
         try {
-            const res = await fetch(this.updateUsernameUrl, {
-                method: 'PATCH',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify({
-                    ['new_username']: candidate
-                })
-            });
+            const res = await fetch(
+                this.updateUsernameUrl,
+                this.buildApiRequestInit(
+                    'PATCH',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({
+                        ['new_username']: candidate
+                    })
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 const previousUsername = this.loggedInUser;
@@ -1260,6 +1369,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 );
                 this.securityMessage = `Username updated to ${updatedUsername}.`;
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1273,8 +1385,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async updatePassword(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         if (!this.newPasswordInput || this.newPasswordInput.length < 8) {
             this.securityError = 'New password must be at least 8 characters long.';
@@ -1306,18 +1418,18 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 payload['recaptcha_token'] = recaptchaToken;
             }
 
-            const res = await fetch(this.updatePasswordUrl, {
-                method: 'PATCH',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify(payload)
-            });
+            const res = await fetch(
+                this.updatePasswordUrl,
+                this.buildApiRequestInit(
+                    'PATCH',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(payload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.hasPassword = true;
@@ -1345,20 +1457,20 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async loadSessions(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         try {
-            const res = await fetch(this.sessionsUrl, {
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(this.sessionsUrl, this.buildApiRequestInit('GET'));
+            if (res.status === 401) {
+                this.clearSession();
+                return;
+            }
             if (!res.ok) return;
             this.captureBookmark(res);
 
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             const rawSessions = Array.isArray(body['sessions'])
                 ? (body['sessions'] as Record<string, unknown>[])
@@ -1383,28 +1495,29 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async revokeSession(sessionId: number): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !sessionId) return;
+        if (!this.authenticated || !sessionId) return;
+        const epoch = this.sessionEpoch;
 
         this.securityError = '';
         this.securityMessage = '';
 
         try {
-            const res = await fetch(`${this.sessionsUrl}/${encodeURIComponent(String(sessionId))}`, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(
+                `${this.sessionsUrl}/${encodeURIComponent(String(sessionId))}`,
+                this.buildApiRequestInit('DELETE')
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.sessions = this.sessions.filter(s => s.id !== sessionId);
                 this.securityMessage = 'Session revoked.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1418,28 +1531,29 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async revokeAllOtherSessions(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         this.securityError = '';
         this.securityMessage = '';
 
         try {
-            const res = await fetch(`${this.sessionsUrl}?all_others=true`, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(
+                `${this.sessionsUrl}?all_others=true`,
+                this.buildApiRequestInit('DELETE')
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.sessions = this.sessions.filter(s => s.isCurrent);
                 this.securityMessage = 'Signed out of all other devices.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1453,20 +1567,20 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async loadApiKeys(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         try {
-            const res = await fetch(this.apiKeysUrl, {
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(this.apiKeysUrl, this.buildApiRequestInit('GET'));
+            if (res.status === 401) {
+                this.clearSession();
+                return;
+            }
             if (!res.ok) return;
             this.captureBookmark(res);
 
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             const rawKeys = Array.isArray(body['api_keys'])
                 ? (body['api_keys'] as Record<string, unknown>[])
@@ -1491,8 +1605,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async createApiKey(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
 
         const label = this.newApiKeyLabel.trim() || 'Personal Access Token';
         const payload: Record<string, unknown> = { label };
@@ -1505,18 +1619,18 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.newlyCreatedApiKey = '';
 
         try {
-            const res = await fetch(this.apiKeysUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify(payload)
-            });
+            const res = await fetch(
+                this.apiKeysUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(payload)
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok && typeof body['api_key'] === 'string') {
                 this.newlyCreatedApiKey = body['api_key'];
@@ -1549,6 +1663,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                         ? body['message']
                         : 'Copy this API key now. It cannot be viewed again.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1562,28 +1679,29 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async revokeApiKey(keyId: number): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !keyId) return;
+        if (!this.authenticated || !keyId) return;
+        const epoch = this.sessionEpoch;
 
         this.securityError = '';
         this.securityMessage = '';
 
         try {
-            const res = await fetch(`${this.apiKeysUrl}/${encodeURIComponent(String(keyId))}`, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(
+                `${this.apiKeysUrl}/${encodeURIComponent(String(keyId))}`,
+                this.buildApiRequestInit('DELETE')
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.apiKeys = this.apiKeys.filter(k => k.id !== keyId);
                 this.securityMessage = 'API key revoked.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1597,8 +1715,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async renameAdminUser(username: string): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !username) return;
+        if (!this.authenticated || !username) return;
+        const epoch = this.sessionEpoch;
 
         const prompted =
             typeof prompt === 'function'
@@ -1611,20 +1729,20 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.adminMessage = '';
 
         try {
-            const res = await fetch(`${this.adminUsersUrl}/${encodeURIComponent(username)}`, {
-                method: 'PATCH',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify({
-                    ['new_username']: newUsername
-                })
-            });
+            const res = await fetch(
+                `${this.adminUsersUrl}/${encodeURIComponent(username)}`,
+                this.buildApiRequestInit(
+                    'PATCH',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({
+                        ['new_username']: newUsername
+                    })
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 const resolvedUsername =
@@ -1643,6 +1761,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 }
                 this.adminMessage = `Renamed ${username} to ${resolvedUsername}.`;
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.adminError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1656,28 +1777,29 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async deleteAdminUser(username: string): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !username) return;
+        if (!this.authenticated || !username) return;
+        const epoch = this.sessionEpoch;
         this.adminError = '';
         this.adminMessage = '';
 
         try {
-            const res = await fetch(`${this.adminUsersUrl}/${encodeURIComponent(username)}`, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(
+                `${this.adminUsersUrl}/${encodeURIComponent(username)}`,
+                this.buildApiRequestInit('DELETE')
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.adminUsers = this.adminUsers.filter(u => u.username !== username);
                 this.pendingUserCount = this.adminUsers.filter(u => u.status === 'pending').length;
                 this.adminMessage = `User ${username} deleted.`;
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.adminError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1691,24 +1813,21 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async setupTotp(): Promise<void> {
-        const setupToken = this.sessionToken;
-        if (!setupToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
         this.securityError = '';
         this.securityMessage = '';
         this.totpQrDataUrl = '';
         this.totpVerifyCode = '';
 
         try {
-            const res = await fetch(this.totpSetupUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${setupToken}`
-                })
-            });
+            const res = await fetch(
+                this.totpSetupUrl,
+                this.buildApiRequestInit('POST', { ['Content-Type']: 'application/json' })
+            );
 
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== setupToken) return;
+            if (this.sessionEpoch !== epoch) return;
             if (res.ok && typeof body['secret'] === 'string') {
                 this.totpSetupSecret = body['secret'];
                 this.totpSetupUri =
@@ -1720,6 +1839,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 this.securityMessage =
                     'Scan the QR code below, then enter a 6-digit code from your app to verify and enable 2FA.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1733,9 +1855,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async verifyTotp(): Promise<void> {
-        const verifyToken = this.sessionToken;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
         const code = this.totpVerifyCode.trim();
-        if (!verifyToken) return;
         if (!code) {
             this.securityError = 'Enter the 6-digit code from your Authenticator app to verify.';
             this.cdr.detectChanges();
@@ -1746,18 +1868,18 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.securityMessage = '';
 
         try {
-            const res = await fetch(this.totpVerifyUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${verifyToken}`
-                }),
-                body: JSON.stringify({ code })
-            });
+            const res = await fetch(
+                this.totpVerifyUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({ code })
+                )
+            );
 
             this.captureBookmark(res);
             const body = (await res.json()) as Record<string, unknown>;
-            if (this.sessionToken !== verifyToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.totpEnabled = true;
@@ -1768,6 +1890,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 this.totpQrDataUrl = '';
                 this.securityMessage = 'Microsoft Authenticator 2FA verified and enabled!';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof body['error'] === 'string'
                         ? body['error']
@@ -1781,21 +1906,16 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async disableTotp(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
         this.securityError = '';
         this.securityMessage = '';
 
         try {
-            const res = await fetch(this.totpDisableUrl, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(this.totpDisableUrl, this.buildApiRequestInit('DELETE'));
 
             this.captureBookmark(res);
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.totpEnabled = false;
@@ -1806,6 +1926,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 this.totpQrDataUrl = '';
                 this.securityMessage = 'Authenticator 2FA has been disabled.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 const body = (await res.json()) as Record<string, unknown>;
                 this.securityError =
                     typeof body['error'] === 'string'
@@ -1820,27 +1943,25 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async disableWebAuthn(): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken) return;
+        if (!this.authenticated) return;
+        const epoch = this.sessionEpoch;
         this.securityError = '';
         this.securityMessage = '';
 
         try {
-            const res = await fetch(this.webauthnDisableUrl, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            const res = await fetch(this.webauthnDisableUrl, this.buildApiRequestInit('DELETE'));
 
             this.captureBookmark(res);
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.webauthnEnabled = false;
                 this.passkeys = [];
                 this.securityMessage = 'All YubiKeys / Passkeys have been removed.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 const body = (await res.json()) as Record<string, unknown>;
                 this.securityError =
                     typeof body['error'] === 'string'
@@ -1855,8 +1976,8 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async renamePasskey(credentialId: string): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !credentialId) return;
+        if (!this.authenticated || !credentialId) return;
+        const epoch = this.sessionEpoch;
 
         const passkey = this.passkeys.find(p => p.credentialId === credentialId);
         if (!passkey) return;
@@ -1872,25 +1993,28 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.securityMessage = '';
 
         try {
-            const res = await fetch(this.webauthnEditOptionsUrl, {
-                method: 'PATCH',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${currentToken}`
-                }),
-                body: JSON.stringify({
-                    ['credential_id']: credentialId,
-                    label: trimmedLabel
-                })
-            });
+            const res = await fetch(
+                this.webauthnEditOptionsUrl,
+                this.buildApiRequestInit(
+                    'PATCH',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({
+                        ['credential_id']: credentialId,
+                        label: trimmedLabel
+                    })
+                )
+            );
 
             this.captureBookmark(res);
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 passkey.label = trimmedLabel;
                 this.securityMessage = 'Passkey label updated.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 const body = (await res.json()) as Record<string, unknown>;
                 this.securityError =
                     typeof body['error'] === 'string'
@@ -1905,30 +2029,28 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async deletePasskey(credentialId: string): Promise<void> {
-        const currentToken = this.sessionToken;
-        if (!currentToken || !credentialId) return;
+        if (!this.authenticated || !credentialId) return;
+        const epoch = this.sessionEpoch;
         this.securityError = '';
         this.securityMessage = '';
 
         try {
             const res = await fetch(
                 `${this.webauthnDisableUrl}?credential_id=${encodeURIComponent(credentialId)}`,
-                {
-                    method: 'DELETE',
-                    headers: this.getRequestHeaders({
-                        ['Authorization']: `Bearer ${currentToken}`
-                    })
-                }
+                this.buildApiRequestInit('DELETE')
             );
 
             this.captureBookmark(res);
-            if (this.sessionToken !== currentToken) return;
+            if (this.sessionEpoch !== epoch) return;
 
             if (res.ok) {
                 this.passkeys = this.passkeys.filter(p => p.credentialId !== credentialId);
                 this.webauthnEnabled = this.passkeys.length > 0;
                 this.securityMessage = 'Passkey removed.';
             } else {
+                if (res.status === 401) {
+                    this.clearSession();
+                }
                 const body = (await res.json()) as Record<string, unknown>;
                 this.securityError =
                     typeof body['error'] === 'string'
@@ -1943,7 +2065,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async registerYubiKey(): Promise<void> {
-        if (!this.sessionToken) return;
+        if (!this.authenticated) return;
         if (typeof navigator === 'undefined' || !navigator.credentials) {
             this.securityError = 'WebAuthn security keys are not supported in this browser.';
             this.cdr.detectChanges();
@@ -1954,17 +2076,17 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.securityMessage = '';
 
         try {
-            const optionsRes = await fetch(this.webauthnRegisterOptionsUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${this.sessionToken}`
-                })
-            });
+            const optionsRes = await fetch(
+                this.webauthnRegisterOptionsUrl,
+                this.buildApiRequestInit('POST', { ['Content-Type']: 'application/json' })
+            );
 
             this.captureBookmark(optionsRes);
             const optionsBody = (await optionsRes.json()) as Record<string, unknown>;
             if (!optionsRes.ok || typeof optionsBody['challenge'] !== 'string') {
+                if (optionsRes.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof optionsBody['error'] === 'string'
                         ? optionsBody['error']
@@ -2037,14 +2159,14 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 verifyPayload['label'] = trimmedLabel;
             }
 
-            const verifyRes = await fetch(this.webauthnRegisterVerifyUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${this.sessionToken}`
-                }),
-                body: JSON.stringify(verifyPayload)
-            });
+            const verifyRes = await fetch(
+                this.webauthnRegisterVerifyUrl,
+                this.buildApiRequestInit(
+                    'POST',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(verifyPayload)
+                )
+            );
 
             this.captureBookmark(verifyRes);
             const verifyBody = (await verifyRes.json()) as Record<string, unknown>;
@@ -2054,6 +2176,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
                 this.securityMessage = 'YubiKey registered! You can now sign in with your security key.';
                 await this.loadTwoFaStatus();
             } else {
+                if (verifyRes.status === 401) {
+                    this.clearSession();
+                }
                 this.securityError =
                     typeof verifyBody['error'] === 'string'
                         ? verifyBody['error']
@@ -2067,21 +2192,16 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async onLogout(): Promise<void> {
-        const currentToken = this.sessionToken;
+        const wasAuthenticated = this.authenticated;
         this.clearSession();
         this.submitError = '';
         this.submitSuccess = '';
         this.cdr.detectChanges();
 
-        if (!currentToken) return;
+        if (!wasAuthenticated) return;
 
         try {
-            await fetch(this.logoutUrl, {
-                method: 'POST',
-                headers: this.getRequestHeaders({
-                    ['Authorization']: `Bearer ${currentToken}`
-                })
-            });
+            await fetch(this.logoutUrl, this.buildApiRequestInit('POST'));
         } catch {
             // Local session is already cleared
         }
@@ -2276,7 +2396,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async onSubmit(): Promise<void> {
-        if (!this.sessionToken) {
+        if (!this.authenticated) {
             this.submitError = 'Please sign in first to log or edit visits.';
             this.cdr.detectChanges();
             return;
@@ -2308,14 +2428,14 @@ export class TrackerComponent implements OnInit, OnDestroy {
         const method = isEditing ? 'PATCH' : 'POST';
 
         try {
-            const res = await fetch(targetUrl, {
-                method,
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${this.sessionToken}`
-                }),
-                body: JSON.stringify(data)
-            });
+            const res = await fetch(
+                targetUrl,
+                this.buildApiRequestInit(
+                    method,
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify(data)
+                )
+            );
 
             this.captureBookmark(res);
 
@@ -2356,7 +2476,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
     }
 
     async deleteVisit(id: number): Promise<void> {
-        if (!this.sessionToken) {
+        if (!this.authenticated) {
             this.submitError = 'Please sign in first to delete a visit.';
             this.cdr.detectChanges();
             return;
@@ -2366,14 +2486,14 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.submitSuccess = '';
 
         try {
-            const res = await fetch(`${this.apiUrl}/${id}`, {
-                method: 'DELETE',
-                headers: this.getRequestHeaders({
-                    ['Content-Type']: 'application/json',
-                    ['Authorization']: `Bearer ${this.sessionToken}`
-                }),
-                body: JSON.stringify({ id })
-            });
+            const res = await fetch(
+                `${this.apiUrl}/${id}`,
+                this.buildApiRequestInit(
+                    'DELETE',
+                    { ['Content-Type']: 'application/json' },
+                    JSON.stringify({ id })
+                )
+            );
 
             this.captureBookmark(res);
 

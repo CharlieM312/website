@@ -1,5 +1,4 @@
-let styles = `
-<style>
+const styleCss = `
 :host {
     --border-color: #ccc;
     --background-color: #eee;
@@ -51,7 +50,29 @@ div > a:nth-of-type(1) {
 .workflow-in-progress { color: #f9a825; margin-right: .5em; }
 .workflow-neutral { color: #666; margin-right: .5em; }
 .workflow-label { color: inherit; }
-</style>`;
+`;
+
+const isSafeHttpsUrl = (rawUrl) => {
+  try {
+    const parsed = new URL(String(rawUrl));
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const setFallbackLink = (list, prefixText, href, linkText) => {
+  list.textContent = '';
+  const li = document.createElement('li');
+  li.appendChild(document.createTextNode(prefixText));
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = linkText;
+  li.appendChild(a);
+  list.appendChild(li);
+};
 
 let user = '';
 let repo = '';
@@ -67,11 +88,11 @@ const getsettings = (setting, source) => {
 const createpages = (from,container,user,repo) => {
     let pageslink = document.createElement('a');
     pageslink.classList.add('github-include-pages');
-    pageslink.href = `https://${user}.github.io/${repo}/`;
+    pageslink.href = `https://${encodeURIComponent(user)}.github.io/${encodeURIComponent(repo)}/`;
     pageslink.target = '_blank';
     pageslink.rel = 'noopener noreferrer';
     pageslink.title = `View GitHub Pages for ${repo}`;
-    pageslink.innerHTML = getsettings('pages', from) === '' ? 'Demo' : getsettings('pages', from);
+    pageslink.textContent = getsettings('pages', from) === '' ? 'Demo' : getsettings('pages', from);
     container.appendChild(pageslink);
 };
 
@@ -83,15 +104,17 @@ const getcommits = async (from, container, user, repo) => {
 
   const p = document.createElement('p');
   p.className = 'github-include-commitheader';
-  p.innerText = commitheader;
+  p.textContent = commitheader;
   container.appendChild(p);
 
   const list = document.createElement('ul');
   list.className = 'github-include-commits';
-  list.innerHTML = `<li>${loadingmessage}</li>`;
+  const loadingLi = document.createElement('li');
+  loadingLi.textContent = loadingmessage;
+  list.appendChild(loadingLi);
   container.appendChild(list);
 
-  const url = `https://api.github.com/repos/${user}/${repo}/commits?per_page=${commitCount}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/commits?per_page=${encodeURIComponent(commitCount)}`;
 
   const response = await fetch(url, {
     headers: {
@@ -101,7 +124,12 @@ const getcommits = async (from, container, user, repo) => {
   });
 
   if (!response.ok) {
-    list.innerHTML = '<li>Commits can be found at <a href="https://github.com/${user}/${repo}/commits" target="_blank" rel="noopener noreferrer">GitHub Commits</a></li>';
+    setFallbackLink(
+      list,
+      'Commits can be found at ',
+      `https://github.com/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/commits`,
+      'GitHub Commits'
+    );
     return;
   }
 
@@ -115,7 +143,7 @@ const getcommits = async (from, container, user, repo) => {
 
     const li = document.createElement('li');
 
-    if (links) {
+    if (links && isSafeHttpsUrl(link)) {
       const a = document.createElement('a');
       a.href = link;
       a.target = '_blank';
@@ -316,15 +344,17 @@ const getworkflows = async (from, container, user, repo) => {
 
   const p = document.createElement('p');
   p.className = 'github-include-workflowheader';
-  p.innerText = 'Latest workflows:';
+  p.textContent = 'Latest workflows:';
   container.appendChild(p);
 
   const list = document.createElement('ul');
   list.className = 'github-include-workflows';
-  list.innerHTML = `<li>${loadingmessage}</li>`;
+  const loadingLi = document.createElement('li');
+  loadingLi.textContent = loadingmessage;
+  list.appendChild(loadingLi);
   container.appendChild(list);
 
-  const url = `https://api.github.com/repos/${user}/${repo}/actions/runs?per_page=${workflowCount}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/actions/runs?per_page=${encodeURIComponent(workflowCount)}`;
 
   const response = await fetch(url, {
     headers: {
@@ -334,7 +364,12 @@ const getworkflows = async (from, container, user, repo) => {
   });
 
   if (!response.ok) {
-    list.innerHTML = '<li>Workflows can be found at <a href="https://github.com/${user}/${repo}/actions" target="_blank" rel="noopener noreferrer">GitHub Actions</a></li>';
+    setFallbackLink(
+      list,
+      'Workflows can be found at ',
+      `https://github.com/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/actions`,
+      'GitHub Actions'
+    );
     return;
   }
 
@@ -356,11 +391,6 @@ const getworkflows = async (from, container, user, repo) => {
     const statusText = run.conclusion || run.status;
 
     const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = run.html_url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-
     const iconSpan = document.createElement('span');
     iconSpan.className = cls;
     iconSpan.textContent = icon; // safe
@@ -370,9 +400,18 @@ const getworkflows = async (from, container, user, repo) => {
     // Use textContent so run.name cannot inject HTML
     labelSpan.textContent = ` ${run.name} — ${statusText}`;
 
-    a.appendChild(iconSpan);
-    a.appendChild(labelSpan);
-    li.appendChild(a);
+    if (isSafeHttpsUrl(run.html_url)) {
+      const a = document.createElement('a');
+      a.href = run.html_url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.appendChild(iconSpan);
+      a.appendChild(labelSpan);
+      li.appendChild(a);
+    } else {
+      li.appendChild(iconSpan);
+      li.appendChild(labelSpan);
+    }
     list.appendChild(li);
     });
 };
@@ -382,10 +421,16 @@ class GitHubInclude extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this.shadowRoot.innerHTML = `${styles}<div></div>`;
+    const styleEl = document.createElement('style');
+    styleEl.textContent = styleCss;
+    const container = document.createElement('div');
+    this.shadowRoot.appendChild(styleEl);
+    this.shadowRoot.appendChild(container);
+    this._initialized = false;
   }
 
   connectedCallback() {
+    if (this._initialized) return;
     const init = () => {
       const anchor = this.querySelector('a');
       if (!anchor) {
@@ -393,9 +438,8 @@ class GitHubInclude extends HTMLElement {
         return setTimeout(init, 0);
       }
 
-      // move light-dom content into shadow container
-      let old = this.innerHTML;
-      let container = this.shadowRoot.querySelector('div');
+      this._initialized = true;
+      const container = this.shadowRoot.querySelector('div');
 
       // parse user/repo from the anchor href (robust against trailing slashes)
       const href = anchor.getAttribute('href') || '';
@@ -403,7 +447,9 @@ class GitHubInclude extends HTMLElement {
       repo = chunks.pop() || '';
       user = chunks.pop() || '';
 
-      container.innerHTML += old;
+      while (this.firstChild) {
+        container.appendChild(this.firstChild);
+      }
 
       if (getsettings('pages', this) !== null) {
         createpages(this, container, user, repo);
