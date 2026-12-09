@@ -42,23 +42,42 @@ describe('TrackerComponent', () => {
         expect(component).toBeTruthy();
     });
 
-    it('should enable dark mode and restore saved session on init', () => {
+    it('should enable dark mode, purge legacy localStorage token, and restore HttpOnly cookie session on init', async () => {
         const cookieService = TestBed.inject(CookieService);
         const darkModeService = TestBed.inject(DarkModeService);
         jest.spyOn(cookieService, 'get').mockReturnValue('true');
         const enableSpy = jest.spyOn(darkModeService, 'enableDarkMode');
-        localStorage.setItem('tracker_session_token', 'saved-token-123');
+        localStorage.setItem('tracker_session_token', 'legacy-saved-token-123');
         localStorage.setItem('tracker_username', 'CharlieM312');
 
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            headers: { get: jest.fn().mockReturnValue(null) },
+            json: jest.fn().mockResolvedValue({
+                username: 'CharlieM312',
+                ['is_admin']: true,
+                ['totp_enabled']: false,
+                ['webauthn_enabled']: false,
+                passkeys: [],
+                ['oauth_accounts']: []
+            })
+        });
+
         component.ngOnInit();
+        await Promise.resolve();
+        await Promise.resolve();
 
         expect(enableSpy).toHaveBeenCalled();
-        expect(component.sessionToken).toBe('saved-token-123');
+        expect(localStorage.getItem('tracker_session_token')).toBeNull();
+        expect(fetchMock).toHaveBeenCalledWith('/api/2fa/status', {
+            credentials: 'same-origin'
+        });
         expect(component.loggedInUser).toBe('CharlieM312');
         expect(component.isAuthenticated).toBe(true);
     });
 
-    it('should authenticate user via POST /api/login with optional totp_code and store session token', async () => {
+    it('should authenticate user via POST /api/login using HttpOnly cookies without storing token in localStorage', async () => {
         component.loginUsername = 'CharlieM312';
         component.loginPassword = 'secret-password';
         component.totpCode = '123456';
@@ -71,7 +90,6 @@ describe('TrackerComponent', () => {
             },
             json: jest.fn().mockResolvedValue({
                 success: true,
-                token: 'uuid-session-token',
                 username: 'CharlieM312'
             })
         });
@@ -80,8 +98,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/login', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
-                ['Content-Type']: 'application/json'
+                ['Content-Type']: 'application/json',
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 username: 'CharlieM312',
@@ -90,11 +110,10 @@ describe('TrackerComponent', () => {
             })
         });
         expect(component.isAuthenticated).toBe(true);
-        expect(component.sessionToken).toBe('uuid-session-token');
         expect(component.loggedInUser).toBe('CharlieM312');
         expect(component.loginPassword).toBe('');
         expect(component.totpCode).toBe('');
-        expect(localStorage.getItem('tracker_session_token')).toBe('uuid-session-token');
+        expect(localStorage.getItem('tracker_session_token')).toBeNull();
     });
 
     it('should set authError when login fails', async () => {
@@ -158,12 +177,13 @@ describe('TrackerComponent', () => {
         await component.onYubiKeyLogin();
 
         expect(getMock).toHaveBeenCalled();
-        expect(component.sessionToken).toBe('yubikey-session-token');
+        expect(component.isAuthenticated).toBe(true);
         expect(component.loggedInUser).toBe('CharlieM312');
+        expect(localStorage.getItem('tracker_session_token')).toBeNull();
     });
 
     it('should setup TOTP secret via POST /api/2fa/totp/setup', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         fetchMock.mockResolvedValueOnce({
             ok: true,
             status: 200,
@@ -178,9 +198,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/2fa/totp/setup', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.totpSetupSecret).toBe('JBSWY3DPEHPK3PXP');
@@ -190,7 +211,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should verify pending TOTP code via POST /api/2fa/totp/verify and enable TOTP', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.totpSetupSecret = 'JBSWY3DPEHPK3PXP';
         component.totpPendingVerification = true;
         component.totpVerifyCode = '654321';
@@ -209,9 +230,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/2fa/totp/verify', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({ code: '654321' })
         });
@@ -221,7 +243,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should load 2FA status and passkeys via GET /api/2fa/status and delete individual or all passkeys', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
 
         fetchMock.mockResolvedValueOnce({
             ok: true,
@@ -271,8 +293,9 @@ describe('TrackerComponent', () => {
         await component.deletePasskey('cred-1');
         expect(fetchMock).toHaveBeenCalledWith('/api/webauthn?credential_id=cred-1', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.passkeys).toHaveLength(1);
@@ -283,9 +306,10 @@ describe('TrackerComponent', () => {
         await component.renamePasskey('cred-2');
         expect(fetchMock).toHaveBeenCalledWith('/api/webauthn/edit-options', {
             method: 'PATCH',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 ['credential_id']: 'cred-2',
@@ -297,8 +321,9 @@ describe('TrackerComponent', () => {
         await component.disableTotp();
         expect(fetchMock).toHaveBeenCalledWith('/api/2fa/totp', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.totpEnabled).toBe(false);
@@ -306,8 +331,9 @@ describe('TrackerComponent', () => {
         await component.disableWebAuthn();
         expect(fetchMock).toHaveBeenCalledWith('/api/webauthn', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.webauthnEnabled).toBe(false);
@@ -315,7 +341,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should register a passkey with an optional label via POST /api/webauthn/register-verify', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.passkeyLabel = 'My YubiKey 5C';
 
@@ -374,9 +400,10 @@ describe('TrackerComponent', () => {
         expect(createMock).toHaveBeenCalled();
         expect(fetchMock).toHaveBeenCalledWith('/api/webauthn/register-verify', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 ['credential_id']: 'new-cred-id',
@@ -410,8 +437,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/register', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
-                ['Content-Type']: 'application/json'
+                ['Content-Type']: 'application/json',
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 username: 'new_traveler',
@@ -455,8 +484,10 @@ describe('TrackerComponent', () => {
             );
             expect(fetchMock).toHaveBeenCalledWith('/api/register', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
-                    ['Content-Type']: 'application/json'
+                    ['Content-Type']: 'application/json',
+                    ['X-Requested-With']: 'XMLHttpRequest'
                 },
                 body: JSON.stringify({
                     username: 'verified_traveler',
@@ -500,8 +531,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/oauth/login', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
-                ['Content-Type']: 'application/json'
+                ['Content-Type']: 'application/json',
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 provider: 'github',
@@ -510,7 +543,7 @@ describe('TrackerComponent', () => {
                 ['display_name']: 'CharlieM312'
             })
         });
-        expect(component.sessionToken).toBe('oauth-token-123');
+        expect(component.isAuthenticated).toBe(true);
         expect(component.isAdmin).toBe(true);
 
         jest.spyOn(window, 'prompt').mockReturnValue('charlie@github.com');
@@ -560,14 +593,13 @@ describe('TrackerComponent', () => {
         await component.unlinkOAuthProvider('github');
         expect(component.oauthAccounts).toHaveLength(0);
 
-        component.sessionToken = '';
+        component.authenticated = false;
         fetchMock.mockResolvedValueOnce({
             ok: true,
             status: 200,
             headers: { get: jest.fn().mockReturnValue(null) },
             json: jest.fn().mockResolvedValue({
                 success: true,
-                token: 'github-callback-token',
                 username: 'CharlieM312',
                 ['is_admin']: true,
                 status: 'approved'
@@ -575,9 +607,10 @@ describe('TrackerComponent', () => {
         });
 
         await component.handleOAuthCallback('?code=gh-auth-code&state=csrf-state-1');
-        expect(component.sessionToken).toBe('github-callback-token');
+        expect(component.isAuthenticated).toBe(true);
+        expect(component.loggedInUser).toBe('CharlieM312');
 
-        component.sessionToken = '';
+        component.authenticated = false;
         localStorage.setItem('tracker_oauth_provider', 'microsoft');
         fetchMock.mockResolvedValueOnce({
             ok: true,
@@ -585,7 +618,6 @@ describe('TrackerComponent', () => {
             headers: { get: jest.fn().mockReturnValue(null) },
             json: jest.fn().mockResolvedValue({
                 success: true,
-                token: 'microsoft-callback-token',
                 username: 'CharlieM312',
                 ['is_admin']: true,
                 status: 'approved'
@@ -593,11 +625,12 @@ describe('TrackerComponent', () => {
         });
 
         await component.handleOAuthCallback('?code=ms-auth-code&state=csrf-state-2');
-        expect(component.sessionToken).toBe('microsoft-callback-token');
+        expect(component.isAuthenticated).toBe(true);
+        expect(component.loggedInUser).toBe('CharlieM312');
     });
 
     it('should load, approve/reject, and delete users via /api/admin/users when admin', async () => {
-        component.sessionToken = 'admin-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.isAdmin = true;
 
@@ -646,9 +679,10 @@ describe('TrackerComponent', () => {
         await component.updateUserStatus('pending_user', 'approved');
         expect(fetchMock).toHaveBeenCalledWith('/api/admin/users/pending_user', {
             method: 'PATCH',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer admin-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({ status: 'approved' })
         });
@@ -658,8 +692,9 @@ describe('TrackerComponent', () => {
         await component.deleteAdminUser('pending_user');
         expect(fetchMock).toHaveBeenCalledWith('/api/admin/users/pending_user', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer admin-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.adminUsers).toHaveLength(1);
@@ -679,9 +714,10 @@ describe('TrackerComponent', () => {
         await component.renameAdminUser('CharlieM312');
         expect(fetchMock).toHaveBeenCalledWith('/api/admin/users/CharlieM312', {
             method: 'PATCH',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer admin-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({ ['new_username']: 'CharlieM' })
         });
@@ -690,7 +726,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should update own username via PATCH /api/user/username', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.newUsernameInput = 'CharlieM';
 
@@ -709,9 +745,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/user/username', {
             method: 'PATCH',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({ ['new_username']: 'CharlieM' })
         });
@@ -721,7 +758,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should update password via PATCH /api/user/password and optionally revoke other sessions', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.hasPassword = true;
         component.currentPasswordInput = 'old-password-123';
         component.newPasswordInput = 'new-password-456';
@@ -762,9 +799,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/user/password', {
             method: 'PATCH',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 ['new_password']: 'new-password-456',
@@ -780,7 +818,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should load and revoke active sessions via /api/sessions', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
 
         fetchMock.mockResolvedValueOnce({
             ok: true,
@@ -837,8 +875,9 @@ describe('TrackerComponent', () => {
         await component.revokeSession(2);
         expect(fetchMock).toHaveBeenCalledWith('/api/sessions/2', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.sessions).toHaveLength(2);
@@ -856,8 +895,9 @@ describe('TrackerComponent', () => {
         await component.revokeAllOtherSessions();
         expect(fetchMock).toHaveBeenCalledWith('/api/sessions?all_others=true', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.sessions).toHaveLength(1);
@@ -865,7 +905,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should load, create, and revoke Personal Access Tokens via /api/api-keys', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
 
         fetchMock.mockResolvedValueOnce({
             ok: true,
@@ -914,9 +954,10 @@ describe('TrackerComponent', () => {
         await component.createApiKey();
         expect(fetchMock).toHaveBeenCalledWith('/api/api-keys', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 label: 'iOS Shortcut',
@@ -940,8 +981,9 @@ describe('TrackerComponent', () => {
         await component.revokeApiKey(2);
         expect(fetchMock).toHaveBeenCalledWith('/api/api-keys/2', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
         expect(component.apiKeys).toHaveLength(1);
@@ -949,20 +991,20 @@ describe('TrackerComponent', () => {
     });
 
     it('should clear session and call POST /api/logout on onLogout', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
-        localStorage.setItem('tracker_session_token', 'uuid-session-token');
+        localStorage.setItem('tracker_session_token', 'legacy-token');
 
         await component.onLogout();
 
         expect(component.isAuthenticated).toBe(false);
-        expect(component.sessionToken).toBe('');
         expect(component.loggedInUser).toBe('');
         expect(localStorage.getItem('tracker_session_token')).toBeNull();
         expect(fetchMock).toHaveBeenCalledWith('/api/logout', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             }
         });
     });
@@ -1179,8 +1221,8 @@ describe('TrackerComponent', () => {
         expect(fetchMock).toHaveBeenCalledWith('/api/visits', undefined);
     });
 
-    it('should submit a new visit using sessionToken and loggedInUser', async () => {
-        component.sessionToken = 'uuid-session-token';
+    it('should submit a new visit using HttpOnly cookie session and loggedInUser', async () => {
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.originIata = 'lhr';
         component.iataCode = 'ham';
@@ -1193,9 +1235,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/visits', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 username: 'CharlieM312',
@@ -1207,7 +1250,7 @@ describe('TrackerComponent', () => {
                 ['airport_name']: 'Hamburg Airport'
             })
         });
-        expect(component.sessionToken).toBe('uuid-session-token');
+        expect(component.isAuthenticated).toBe(true);
         expect(component.originIata).toBe('');
         expect(component.iataCode).toBe('');
         expect(component.flightNumber).toBe('');
@@ -1218,7 +1261,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should send PATCH request when editing an existing visit', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.startEdit({
             id: 1,
@@ -1238,9 +1281,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/visits/1', {
             method: 'PATCH',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({
                 username: 'CharlieM312',
@@ -1257,7 +1301,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should display API error message when onSubmit fails with 400', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.iataCode = 'XYZ';
         component.visitDate = '2026-11-15';
@@ -1282,7 +1326,7 @@ describe('TrackerComponent', () => {
     });
 
     it('should delete a visit by id when authenticated', async () => {
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.loggedInUser = 'CharlieM312';
         component.visits = [
             {
@@ -1304,9 +1348,10 @@ describe('TrackerComponent', () => {
 
         expect(fetchMock).toHaveBeenCalledWith('/api/visits/1', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
                 ['Content-Type']: 'application/json',
-                ['Authorization']: 'Bearer uuid-session-token'
+                ['X-Requested-With']: 'XMLHttpRequest'
             },
             body: JSON.stringify({ id: 1 })
         });
@@ -1368,16 +1413,10 @@ describe('TrackerComponent', () => {
         await component.handleOAuthCallback('?other=1');
 
         // Link mode callback success & failure & network error
-        component.sessionToken = 'active-token';
+        component.authenticated = true;
         localStorage.setItem('tracker_oauth_mode', 'link');
         localStorage.setItem('tracker_oauth_provider', 'microsoft');
         fetchMock
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: jest.fn().mockReturnValue(null) },
-                json: jest.fn().mockResolvedValue({})
-            })
             .mockResolvedValueOnce({
                 ok: true,
                 status: 200,
@@ -1387,41 +1426,33 @@ describe('TrackerComponent', () => {
                         { id: 1, provider: 'microsoft', ['provider_user_id']: 'ms-1' }
                     ]
                 })
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                headers: { get: jest.fn().mockReturnValue(null) },
+                json: jest.fn().mockResolvedValue({})
             });
         await component.handleOAuthCallback('?code=ms-code&state=st-1');
         expect(component.securityMessage).toBe('Linked microsoft account.');
 
         localStorage.setItem('tracker_oauth_mode', 'link');
-        fetchMock
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: jest.fn().mockReturnValue(null) },
-                json: jest.fn().mockResolvedValue({})
-            })
-            .mockResolvedValueOnce({
-                ok: false,
-                status: 400,
-                headers: { get: jest.fn().mockReturnValue(null) },
-                json: jest.fn().mockResolvedValue({})
-            });
+        fetchMock.mockResolvedValueOnce({
+            ok: false,
+            status: 400,
+            headers: { get: jest.fn().mockReturnValue(null) },
+            json: jest.fn().mockResolvedValue({})
+        });
         await component.handleOAuthCallback('#id_token=google-jwt');
         expect(component.securityError).toBe('Failed to link google account.');
 
         localStorage.setItem('tracker_oauth_mode', 'link');
-        fetchMock
-            .mockResolvedValueOnce({
-                ok: true,
-                status: 200,
-                headers: { get: jest.fn().mockReturnValue(null) },
-                json: jest.fn().mockResolvedValue({})
-            })
-            .mockRejectedValueOnce(new Error('Network fail'));
+        fetchMock.mockRejectedValueOnce(new Error('Network fail'));
         await component.handleOAuthCallback('?code=gh-code');
         expect(component.securityError).toContain('Network error while completing');
 
         // Login mode callback: pending approval, error, network error
-        component.sessionToken = '';
+        component.authenticated = false;
         fetchMock.mockResolvedValueOnce({
             ok: false,
             status: 202,
@@ -1552,7 +1583,7 @@ describe('TrackerComponent', () => {
         expect(component.authError).toBe('YubiKey authentication failed or was cancelled.');
 
         // Security settings & 2FA error branches
-        component.sessionToken = 'uuid-session-token';
+        component.authenticated = true;
         component.toggleUserSettings();
         expect(component.showUserSettings).toBe(true);
         component.toggleAdminPanel();
@@ -1763,14 +1794,14 @@ describe('TrackerComponent', () => {
         component.cancelEdit();
         expect(component.editingVisitId).toBeNull();
 
-        component.sessionToken = '';
+        component.authenticated = false;
         await component.onSubmit();
         expect(component.submitError).toContain('Please sign in first');
 
         await component.deleteVisit(1);
         expect(component.submitError).toContain('Please sign in first');
 
-        component.sessionToken = 'expired-token';
+        component.authenticated = true;
         component.iataCode = 'LHR';
         component.visitDate = '2026-11-21';
         fetchMock.mockResolvedValueOnce({
@@ -1780,9 +1811,9 @@ describe('TrackerComponent', () => {
             json: jest.fn().mockRejectedValue(new Error('Invalid JSON'))
         });
         await component.onSubmit();
-        expect(component.sessionToken).toBe('');
+        expect(component.isAuthenticated).toBe(false);
 
-        component.sessionToken = 'expired-token';
+        component.authenticated = true;
         fetchMock.mockResolvedValueOnce({
             ok: false,
             status: 401,
@@ -1790,6 +1821,61 @@ describe('TrackerComponent', () => {
             json: jest.fn().mockResolvedValue({})
         });
         await component.deleteVisit(1);
-        expect(component.sessionToken).toBe('');
+        expect(component.isAuthenticated).toBe(false);
+    });
+
+    it('should strictly text-encode raw API fields without executing or injecting HTML (DOM XSS prevention)', () => {
+        jest.spyOn(component, 'ngOnInit').mockImplementation(() => undefined);
+        const xssPayload = '<img src=x onerror="window.__xss=1">';
+
+        component.authenticated = true;
+        component.loggedInUser = 'CharlieM312';
+        component.showUserSettings = true;
+        component.loading = false;
+        component.visits = [
+            {
+                id: 1,
+                username: 'CharlieM312',
+                iataCode: 'LHR',
+                originIata: '',
+                flightNumber: '',
+                distanceKm: null,
+                airportName: xssPayload,
+                city: 'London',
+                country: 'UK',
+                visitDate: '2026-12-09',
+                notes: xssPayload
+            }
+        ];
+        component.passkeys = [
+            { id: 1, credentialId: 'c1', label: xssPayload, createdAt: '2026-12-09' }
+        ];
+        component.oauthAccounts = [
+            {
+                id: 1,
+                provider: 'github',
+                providerUserId: '123',
+                email: '',
+                displayName: xssPayload,
+                createdAt: '2026-12-09'
+            }
+        ];
+        component.sessions = [
+            {
+                id: 1,
+                userAgent: xssPayload,
+                ipAddress: '203.0.113.1',
+                createdAt: '2026-12-09',
+                lastUsedAt: '2026-12-09',
+                expiresAt: null,
+                isCurrent: true
+            }
+        ];
+
+        fixture.detectChanges();
+
+        const hostEl = fixture.nativeElement as HTMLElement;
+        expect(hostEl.querySelectorAll('img').length).toBe(0);
+        expect(hostEl.textContent).toContain(xssPayload);
     });
 });
