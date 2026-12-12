@@ -8,6 +8,7 @@ import { SettingsComponent } from './settings/settings.component';
 import { ContributionsComponent } from './contributions/contributions.component';
 import { TrackerComponent } from './tracker/tracker.component';
 import { PrivacyComponent } from './privacy/privacy.component';
+import { SecurityComponent } from './security/security.component';
 
 const routes: Routes = [
     {
@@ -40,6 +41,13 @@ const routes: Routes = [
                 component: PrivacyComponent,
                 data: {
                     description: 'Privacy Policy and Terms of Use for charlie-meader.com and the Airport Tracker.'
+                }
+            },
+            {
+                path: 'security',
+                component: SecurityComponent,
+                data: {
+                    description: 'Security and vulnerability disclosure policy for charlie-meader.com and the Airport Tracker.'
                 }
             },
             {
