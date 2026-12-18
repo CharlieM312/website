@@ -30,14 +30,35 @@ describe('SecurityComponent', () => {
         expect(advisoryLink).toBeTruthy();
     });
 
-    it('should enable dark mode when darkMode cookie is true', () => {
+    it('should enable dark mode when darkMode cookie is true and update body and content classes', () => {
         const cookieService = TestBed.inject(CookieService);
         const darkModeService = TestBed.inject(DarkModeService);
-        jest.spyOn(cookieService, 'get').mockReturnValue('true');
+        const getSpy = jest.spyOn(cookieService, 'get').mockReturnValue('true');
+        const setSpy = jest.spyOn(cookieService, 'set');
         const enableSpy = jest.spyOn(darkModeService, 'enableDarkMode');
 
         component.ngOnInit();
-
         expect(enableSpy).toHaveBeenCalled();
+        expect(document.body.classList.contains('dark-mode')).toBe(true);
+        expect(setSpy).toHaveBeenCalledWith('darkMode', 'true', darkModeService.getCookieOptions());
+
+        const contentEl = document.createElement('div');
+        contentEl.className = 'content';
+        document.body.appendChild(contentEl);
+
+        try {
+            darkModeService.disableDarkMode();
+            expect(document.body.classList.contains('dark-mode')).toBe(false);
+            expect(contentEl.classList.contains('dark-mode')).toBe(false);
+            expect(setSpy).toHaveBeenCalledWith('darkMode', 'false', darkModeService.getCookieOptions());
+
+            darkModeService.enableDarkMode();
+            expect(document.body.classList.contains('dark-mode')).toBe(true);
+            expect(contentEl.classList.contains('dark-mode')).toBe(true);
+        } finally {
+            contentEl.remove();
+            getSpy.mockRestore();
+            darkModeService.disableDarkMode();
+        }
     });
 });

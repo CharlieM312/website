@@ -571,7 +571,7 @@
     } @else if (visits.length === 0) {
         <p class="status-text">No visits logged yet.</p>
     } @else {
-        @for (v of visits; track v.id || $index) {
+        @for (v of visits; track v.id ? 'id-' + v.id : 'idx-' + $index) {
             <div class="visit-card">
                 <div class="visit-header">
                     <div class="route-badges">

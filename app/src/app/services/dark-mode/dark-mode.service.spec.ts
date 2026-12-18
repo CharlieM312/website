@@ -30,4 +30,12 @@ describe('DarkModeService', () => {
         service.toggleDarkMode();
         expect(service.isDarkModeEnabled()).toBe(false);
     });
+
+    it('should return standardized cookie options', () => {
+        expect(service.getCookieOptions()).toEqual({
+            path: '/',
+            sameSite: 'Lax',
+            secure: false
+        });
+    });
 });

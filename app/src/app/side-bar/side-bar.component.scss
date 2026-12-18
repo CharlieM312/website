@@ -1,5 +1,13 @@
 
 
+.mobile-nav-bar {
+    display: none;
+}
+
+.sidebar-backdrop {
+    display: none;
+}
+
 .side-bar {
     position: fixed;
     top: 0;
@@ -8,11 +16,33 @@
     height: 100vh;
     background-color: #3c0ae0;
     overflow-y: auto;
+    z-index: 1200;
 
     @media (max-width: 600px) {
-        width: 120px;
-    }
+        width: 250px;
+        max-width: 80vw;
+        transform: translateX(-100%);
+        visibility: hidden;
+        transition: transform 0.2s ease, visibility 0s linear 0.2s;
+        box-shadow: 2px 0 12px rgba(0, 0, 0, 0.35);
 
+        &.open {
+            transform: translateX(0);
+            visibility: visible;
+            transition-delay: 0s;
+        }
+    }
+}
+
+.side-bar-header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+}
+
+.sidebar-close-btn {
+    display: none;
 }
 
 .brand-title {
@@ -35,5 +65,88 @@ ul {
     a {
         color: #fff;
         text-decoration: none;
+    }
+}
+
+@media (max-width: 600px) {
+    .mobile-nav-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 52px;
+        padding: 0 12px;
+        background-color: #3c0ae0;
+        color: #fff;
+        z-index: 1100;
+        box-sizing: border-box;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+    }
+
+    .menu-toggle-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 8px;
+        font-size: 1.35rem;
+        line-height: 1;
+        cursor: pointer;
+        touch-action: manipulation;
+    }
+
+    .mobile-brand-title {
+        font-weight: 700;
+        font-size: 1.1rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.5);
+        z-index: 1150;
+    }
+
+    .side-bar-header {
+        justify-content: space-between;
+        padding: 8px 12px 0;
+    }
+
+    .brand-title {
+        margin: 8px 0;
+        font-size: 1.15rem;
+        text-align: left;
+    }
+
+    .sidebar-close-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 8px;
+        font-size: 1.4rem;
+        line-height: 1;
+        cursor: pointer;
+        touch-action: manipulation;
+    }
+
+    ul li a {
+        display: inline-block;
+        padding: 4px 0;
     }
 }
