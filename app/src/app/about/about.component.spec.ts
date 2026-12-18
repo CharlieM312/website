@@ -39,6 +39,10 @@ describe('AboutComponent', () => {
     const cookieSpy = jest.spyOn(cookieService, 'set');
     jest.spyOn(cookieService, 'get').mockReturnValue('false');
     component.ngOnInit();
-    expect(cookieSpy).toHaveBeenCalledWith('darkMode', 'false');
+    expect(cookieSpy).toHaveBeenCalledWith('darkMode', 'false', {
+      path: '/',
+      sameSite: 'Lax',
+      secure: false
+    });
   });
 });

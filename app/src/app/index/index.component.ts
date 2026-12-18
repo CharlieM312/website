@@ -46,11 +46,11 @@ export class IndexComponent implements OnInit, AfterViewInit, OnDestroy {
                 if (enabled) {
                     document.body.classList.add('dark-mode');
                     if (content) content.classList.add('dark-mode');
-                    this.cookieService.set('darkMode', 'true');
+                    this.cookieService.set('darkMode', 'true', this.darkModeService.getCookieOptions());
                 } else {
                     document.body.classList.remove('dark-mode');
                     if (content) content.classList.remove('dark-mode');
-                    this.cookieService.set('darkMode', 'false');
+                    this.cookieService.set('darkMode', 'false', this.darkModeService.getCookieOptions());
                 }
 
             })

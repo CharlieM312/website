@@ -38,4 +38,18 @@ h2 {
 
 .flight-profile {
     margin-top: 1rem;
+
+    img {
+        max-width: 100%;
+        height: auto;
+        display: block;
+    }
+}
+
+@media (max-width: 600px) {
+    :host {
+        display: block;
+        padding: 0 12px 16px;
+        box-sizing: border-box;
+    }
 }

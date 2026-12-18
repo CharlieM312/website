@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import type { CookieOptions } from 'ngx-cookie-service';
 import { BehaviorSubject } from 'rxjs';
 
 @Injectable({
@@ -25,5 +26,13 @@ export class DarkModeService {
 
   isDarkModeEnabled(): boolean {
     return this.darkModeSubject.value;
+  }
+
+  getCookieOptions(): CookieOptions {
+    return {
+      path: '/',
+      sameSite: 'Lax',
+      secure: typeof window !== 'undefined' && window.location?.protocol === 'https:'
+    };
   }
 }
