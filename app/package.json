@@ -45,5 +45,8 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0"
   },
-  "packageManager": "yarn@4.19.0"
+  "packageManager": "yarn@4.19.0",
+  "resolutions": {
+    "node-gyp": "^13.2.0"
+  }
 }
