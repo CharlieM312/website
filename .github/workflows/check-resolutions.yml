@@ -1,0 +1,55 @@
+name: Check Security Resolutions
+
+on:
+  schedule:
+    # Runs daily at 17:00 UTC
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-resolutions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: 'app/.nvmrc'
+
+      - name: Check upstream releases for app/package.json resolutions
+        run: node app/scripts/check-resolutions.mjs --json /tmp/resolutions-report.json
+
+      - name: Notify via GitHub Issue if any resolution can be removed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          READY_KEY=$(node -e "const r = JSON.parse(require('fs').readFileSync('/tmp/resolutions-report.json','utf8')); console.log(r.readyToRemove.map(i => i.package).sort().join(','));")
+          if [ -z "$READY_KEY" ]; then
+            echo "All current resolutions are still needed."
+            exit 0
+          fi
+
+          ISSUE_TITLE="Security resolutions ready to remove from app/package.json"
+          MARKER="<!-- resolutions-ready:${READY_KEY} -->"
+          BODY=$(MARKER="$MARKER" node -e "const r = JSON.parse(require('fs').readFileSync('/tmp/resolutions-report.json','utf8')); console.log(r.markdown + '\n' + process.env.MARKER);")
+
+          EXISTING_JSON=$(gh issue list --state open --search "in:title \"${ISSUE_TITLE}\"" --json number,body --limit 1)
+          EXISTING_NUM=$(echo "$EXISTING_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d[0]?.number || '');")
+          EXISTING_BODY=$(echo "$EXISTING_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d[0]?.body || '');")
+
+          if [ -n "$EXISTING_NUM" ]; then
+            if echo "$EXISTING_BODY" | grep -Fq "$MARKER"; then
+              echo "Issue #${EXISTING_NUM} already up to date for: ${READY_KEY}"
+            else
+              gh issue edit "$EXISTING_NUM" --body "$BODY"
+              gh issue comment "$EXISTING_NUM" --body "Updated ready-to-remove resolutions: \`${READY_KEY}\`"
+            fi
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$BODY"
+          fi

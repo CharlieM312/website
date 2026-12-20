@@ -6474,7 +6474,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-gyp@npm:^13.2.0":
+"node-gyp@npm:latest":
   version: 13.2.0
   resolution: "node-gyp@npm:13.2.0"
   dependencies:
