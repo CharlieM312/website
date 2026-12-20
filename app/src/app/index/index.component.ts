@@ -89,7 +89,7 @@ export class IndexComponent implements OnInit, AfterViewInit, OnDestroy {
 
         this.map = L.map('map', { center: [54.0, -2.0], zoom: 5 });
 
-        this.lightLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        this.lightLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             maxZoom: 19,
             attribution: '&copy; OpenStreetMap contributors'
         });
