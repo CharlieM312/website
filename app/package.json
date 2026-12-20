@@ -1,6 +1,6 @@
 {
   "name": "charlie-website",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "scripts": {
     "ng": "ng",
@@ -47,7 +47,6 @@
   },
   "packageManager": "yarn@4.19.0",
   "resolutions": {
-    "node-gyp": "^13.2.0",
     "minimatch": "^11.0.13",
     "glob": "^15.0.5"
   }
