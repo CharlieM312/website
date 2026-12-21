@@ -1057,7 +1057,7 @@ describe('TrackerComponent', () => {
 
         await component.loadVisits();
 
-        expect(fetchMock).toHaveBeenCalledWith('/api/visits', undefined);
+        expect(fetchMock).toHaveBeenCalledWith('/api/visits', { cache: 'no-store' });
         expect(component.d1Bookmark).toBe('bookmark-123');
         expect(component.loading).toBe(false);
         expect(component.error).toBe('');
@@ -1146,7 +1146,7 @@ describe('TrackerComponent', () => {
 
         await component.loadStats('CharlieM312');
 
-        expect(fetchMock).toHaveBeenCalledWith('/api/stats?username=CharlieM312', undefined);
+        expect(fetchMock).toHaveBeenCalledWith('/api/stats?username=CharlieM312', { cache: 'no-store' });
         expect(component.stats).toEqual({
             totalVisits: 5,
             uniqueAirports: 4,
@@ -1187,7 +1187,7 @@ describe('TrackerComponent', () => {
 
         await component.loadUserVisits();
 
-        expect(fetchMock).toHaveBeenCalledWith('/api/visits?username=CharlieM312', undefined);
+        expect(fetchMock).toHaveBeenCalledWith('/api/visits?username=CharlieM312', { cache: 'no-store' });
         expect(component.loading).toBe(false);
         expect(component.visits).toHaveLength(1);
         expect(component.visits[0].iataCode).toBe('EDI');
@@ -1199,7 +1199,7 @@ describe('TrackerComponent', () => {
 
         await component.loadUserVisits();
 
-        expect(fetchMock).toHaveBeenCalledWith('/api/visits', undefined);
+        expect(fetchMock).toHaveBeenCalledWith('/api/visits', { cache: 'no-store' });
     });
 
     it('should set error message when loadUserVisits fails', async () => {
@@ -1218,7 +1218,7 @@ describe('TrackerComponent', () => {
         await component.clearUserFilter();
 
         expect(component.filterUsername).toBe('');
-        expect(fetchMock).toHaveBeenCalledWith('/api/visits', undefined);
+        expect(fetchMock).toHaveBeenCalledWith('/api/visits', { cache: 'no-store' });
     });
 
     it('should submit a new visit using HttpOnly cookie session and loggedInUser', async () => {
@@ -1292,12 +1292,123 @@ describe('TrackerComponent', () => {
                 ['visit_date']: '2026-09-15',
                 notes: 'Updated note',
                 ['origin_iata']: 'LHR',
+                ['destination_iata']: 'HAM',
                 ['flight_number']: 'BA968',
                 ['airport_name']: 'Hamburg Airport'
             })
         });
+        expect(fetchMock).toHaveBeenNthCalledWith(
+            2,
+            expect.stringMatching(/^\/api\/visits\?_t=\d+$/),
+            { cache: 'no-store' }
+        );
+        expect(fetchMock).toHaveBeenNthCalledWith(
+            3,
+            expect.stringMatching(/^\/api\/stats\?_t=\d+$/),
+            { cache: 'no-store' }
+        );
         expect(component.editingVisitId).toBeNull();
         expect(component.submitSuccess).toBe('Visit updated successfully.');
+    });
+
+    it('should clear origin_iata and flight_number on PATCH and bypass cache for filtered reloads', async () => {
+        component.authenticated = true;
+        component.loggedInUser = 'CharlieM312';
+        component.filterUsername = 'CharlieM312';
+        component.d1Bookmark = 'bookmark-after-patch';
+        component.startEdit({
+            id: 1,
+            username: 'CharlieM312',
+            iataCode: 'HAM',
+            originIata: 'LHR',
+            flightNumber: 'BA968',
+            distanceKm: 745,
+            airportName: 'Hamburg Airport',
+            city: 'Hamburg',
+            country: 'Germany',
+            visitDate: '2026-09-15',
+            notes: 'First flight logged'
+        });
+        component.originIata = '';
+        component.flightNumber = '';
+        component.iataCode = 'FRA';
+
+        await component.onSubmit();
+
+        expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/visits/1', {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            headers: {
+                ['Content-Type']: 'application/json',
+                ['X-Requested-With']: 'XMLHttpRequest',
+                ['x-d1-bookmark']: 'bookmark-after-patch'
+            },
+            body: JSON.stringify({
+                username: 'CharlieM312',
+                ['iata_code']: 'FRA',
+                ['visit_date']: '2026-09-15',
+                notes: 'First flight logged',
+                ['origin_iata']: null,
+                ['destination_iata']: 'FRA',
+                ['flight_number']: null,
+                ['airport_name']: 'Hamburg Airport'
+            })
+        });
+        expect(fetchMock).toHaveBeenNthCalledWith(
+            2,
+            expect.stringMatching(/^\/api\/visits\?username=CharlieM312&_t=\d+$/),
+            {
+                cache: 'no-store',
+                headers: { ['x-d1-bookmark']: 'bookmark-after-patch' }
+            }
+        );
+        expect(fetchMock).toHaveBeenNthCalledWith(
+            3,
+            expect.stringMatching(/^\/api\/stats\?username=CharlieM312&_t=\d+$/),
+            {
+                cache: 'no-store',
+                headers: { ['x-d1-bookmark']: 'bookmark-after-patch' }
+            }
+        );
+    });
+
+    it('should omit destination_iata when editing a departure-paired visit where origin matches iataCode', async () => {
+        component.authenticated = true;
+        component.loggedInUser = 'CharlieM312';
+        component.startEdit({
+            id: 2,
+            username: 'CharlieM312',
+            iataCode: 'LHR',
+            originIata: 'LHR',
+            destinationIata: 'HAM',
+            flightNumber: 'BA968',
+            distanceKm: 745,
+            airportName: 'London Heathrow Airport',
+            city: 'London',
+            country: 'United Kingdom',
+            visitDate: '2026-09-15',
+            notes: 'Departure'
+        });
+
+        await component.onSubmit();
+
+        expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/visits/2', {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            headers: {
+                ['Content-Type']: 'application/json',
+                ['X-Requested-With']: 'XMLHttpRequest'
+            },
+            body: JSON.stringify({
+                username: 'CharlieM312',
+                ['iata_code']: 'LHR',
+                ['visit_date']: '2026-09-15',
+                notes: 'Departure',
+                ['origin_iata']: 'LHR',
+                ['flight_number']: 'BA968',
+                ['airport_name']: 'London Heathrow Airport'
+            })
+        });
     });
 
     it('should display API error message when onSubmit fails with 400', async () => {

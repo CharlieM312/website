@@ -2243,15 +2243,22 @@ export class TrackerComponent implements OnInit, OnDestroy {
         });
     }
 
-    async loadStats(username?: string): Promise<void> {
+    async loadStats(username?: string, bypassCache = false): Promise<void> {
         try {
-            const query = username ? `?username=${encodeURIComponent(username)}` : '';
-            const res = await fetch(
-                `${this.statsUrl}${query}`,
-                Object.keys(this.getRequestHeaders()).length > 0
-                    ? { headers: this.getRequestHeaders() }
-                    : undefined
-            );
+            const params = new URLSearchParams();
+            if (username) {
+                params.set('username', username);
+            }
+            if (bypassCache) {
+                params.set('_t', String(Date.now()));
+            }
+            const query = params.toString() ? `?${params.toString()}` : '';
+            const headers = this.getRequestHeaders();
+            const init: RequestInit = { cache: 'no-store' };
+            if (Object.keys(headers).length > 0) {
+                init.headers = headers;
+            }
+            const res = await fetch(`${this.statsUrl}${query}`, init);
             if (!res.ok) return;
             this.captureBookmark(res);
 
@@ -2312,16 +2319,18 @@ export class TrackerComponent implements OnInit, OnDestroy {
         }
     }
 
-    async loadVisits(): Promise<void> {
+    async loadVisits(bypassCache = false): Promise<void> {
         this.loading = true;
         this.error = '';
 
         try {
+            const query = bypassCache ? `?_t=${Date.now()}` : '';
             const headers = this.getRequestHeaders();
-            const res = await fetch(
-                this.apiUrl,
-                Object.keys(headers).length > 0 ? { headers } : undefined
-            );
+            const init: RequestInit = { cache: 'no-store' };
+            if (Object.keys(headers).length > 0) {
+                init.headers = headers;
+            }
+            const res = await fetch(`${this.apiUrl}${query}`, init);
             this.captureBookmark(res);
             const rawVisits = (await res.json()) as Record<string, unknown>[];
             this.visits = this.mapVisits(rawVisits);
@@ -2333,11 +2342,11 @@ export class TrackerComponent implements OnInit, OnDestroy {
         }
     }
 
-    async loadUserVisits(): Promise<void> {
+    async loadUserVisits(bypassCache = false): Promise<void> {
         const targetUsername = (this.filterUsername || this.loggedInUser).trim();
         if (!targetUsername) {
-            await this.loadVisits();
-            await this.loadStats();
+            await this.loadVisits(bypassCache);
+            await this.loadStats(undefined, bypassCache);
             return;
         }
 
@@ -2345,15 +2354,20 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.error = '';
 
         try {
+            const params = new URLSearchParams({ username: targetUsername });
+            if (bypassCache) {
+                params.set('_t', String(Date.now()));
+            }
             const headers = this.getRequestHeaders();
-            const res = await fetch(
-                `${this.apiUrl}?username=${encodeURIComponent(targetUsername)}`,
-                Object.keys(headers).length > 0 ? { headers } : undefined
-            );
+            const init: RequestInit = { cache: 'no-store' };
+            if (Object.keys(headers).length > 0) {
+                init.headers = headers;
+            }
+            const res = await fetch(`${this.apiUrl}?${params.toString()}`, init);
             this.captureBookmark(res);
             const rawVisits = (await res.json()) as Record<string, unknown>[];
             this.visits = this.mapVisits(rawVisits);
-            void this.loadStats(targetUsername);
+            void this.loadStats(targetUsername, bypassCache);
         } catch {
             this.error = 'Failed to load user visits.';
         } finally {
@@ -2406,24 +2420,41 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.submitError = '';
         this.submitSuccess = '';
 
-        const data: Record<string, string | number> = {
+        const isEditing = this.editingVisitId !== null;
+        const normalizedIata = this.iataCode.trim().toUpperCase();
+        const normalizedOrigin = this.originIata.trim().toUpperCase();
+        const normalizedFlight = this.flightNumber.trim().toUpperCase();
+        const trimmedAirportName = this.airportName.trim();
+
+        const data: Record<string, string | number | null> = {
             username: this.loggedInUser,
-            ['iata_code']: this.iataCode.trim().toUpperCase(),
+            ['iata_code']: normalizedIata,
             ['visit_date']: this.visitDate,
             notes: this.notes
         };
 
-        if (this.originIata.trim()) {
-            data['origin_iata'] = this.originIata.trim().toUpperCase();
+        if (isEditing) {
+            if (normalizedOrigin) {
+                data['origin_iata'] = normalizedOrigin;
+            } else if (!normalizedFlight) {
+                data['origin_iata'] = null;
+            }
+            if (!normalizedOrigin || normalizedOrigin !== normalizedIata) {
+                data['destination_iata'] = normalizedIata;
+            }
+            data['flight_number'] = normalizedFlight || null;
+        } else {
+            if (normalizedOrigin) {
+                data['origin_iata'] = normalizedOrigin;
+            }
+            if (normalizedFlight) {
+                data['flight_number'] = normalizedFlight;
+            }
         }
-        if (this.flightNumber.trim()) {
-            data['flight_number'] = this.flightNumber.trim().toUpperCase();
-        }
-        if (this.airportName.trim()) {
-            data['airport_name'] = this.airportName.trim();
+        if (trimmedAirportName) {
+            data['airport_name'] = trimmedAirportName;
         }
 
-        const isEditing = this.editingVisitId !== null;
         const targetUrl = isEditing ? `${this.apiUrl}/${this.editingVisitId}` : this.apiUrl;
         const method = isEditing ? 'PATCH' : 'POST';
 
@@ -2447,10 +2478,10 @@ export class TrackerComponent implements OnInit, OnDestroy {
 
                 const activeFilter = this.filterUsername.trim();
                 if (activeFilter) {
-                    await this.loadUserVisits();
+                    await this.loadUserVisits(true);
                 } else {
-                    await this.loadVisits();
-                    await this.loadStats();
+                    await this.loadVisits(true);
+                    await this.loadStats(undefined, true);
                 }
             } else {
                 let errorMessage = 'Unauthorized: Session expired or failed to log visit.';
@@ -2500,7 +2531,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
             if (res.ok) {
                 this.visits = this.visits.filter(v => v.id !== id);
                 this.submitSuccess = 'Visit deleted.';
-                void this.loadStats(this.filterUsername.trim() || undefined);
+                void this.loadStats(this.filterUsername.trim() || undefined, true);
             } else {
                 if (res.status === 401) {
                     this.clearSession();

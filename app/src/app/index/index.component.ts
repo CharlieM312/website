@@ -223,7 +223,7 @@ export class IndexComponent implements OnInit, AfterViewInit, OnDestroy {
 
             const visitsRes = await fetch(
                 `${this.visitsUrl}?username=${encodeURIComponent(username)}`,
-                { credentials: 'same-origin' }
+                { credentials: 'same-origin', cache: 'no-store' }
             );
             if (this.destroyed || !visitsRes.ok) {
                 return;

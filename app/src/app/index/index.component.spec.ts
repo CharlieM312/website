@@ -79,7 +79,8 @@ describe('IndexComponent', () => {
       credentials: 'same-origin'
     });
     expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/visits?username=CharlieM312', {
-      credentials: 'same-origin'
+      credentials: 'same-origin',
+      cache: 'no-store'
     });
     expect(component.loggedInUser).toBe('CharlieM312');
     expect(component.visitedMapAirportCount).toBe(3);
