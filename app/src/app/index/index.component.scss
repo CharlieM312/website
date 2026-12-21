@@ -4,6 +4,43 @@
   height: 70vh;
   min-height: 300px;
 }
+
+.map-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    font-size: 0.9rem;
+
+    .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .legend-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        display: inline-block;
+
+        &.visited {
+            background-color: #16a34a;
+            border: 1px solid #14532d;
+        }
+
+        &.unvisited {
+            background-color: #2b82cb;
+            border: 1px solid #1e5f96;
+        }
+    }
+
+    .legend-status {
+        opacity: 0.85;
+    }
+}
+
 .website-container {
     margin-top: 100px;
 

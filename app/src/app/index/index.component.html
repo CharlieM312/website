@@ -3,6 +3,25 @@
     <h1>Charlie's Website</h1>
     <h3>Airport & Travel Map</h3>
     <p>The plan for this is an airport map of all UK airports, where you can put airports, terminals visited, and flights!</p>
+    <div class="map-legend" aria-label="Map pin legend">
+        <span class="legend-item">
+            <span class="legend-dot visited" aria-hidden="true"></span>
+            Visited
+        </span>
+        <span class="legend-item">
+            <span class="legend-dot unvisited" aria-hidden="true"></span>
+            Not visited
+        </span>
+        @if (loggedInUser) {
+            <span class="legend-status">
+                Showing visits for <strong>{{ loggedInUser }}</strong> ({{ visitedMapAirportCount }}/{{ totalMapAirports }} map airports)
+            </span>
+        } @else {
+            <span class="legend-status">
+                <a routerLink="/tracker">Sign in on the Tracker</a> to highlight your visited airports
+            </span>
+        }
+    </div>
     <section class="airport-map">
         <div id="map"></div>
     </section>
