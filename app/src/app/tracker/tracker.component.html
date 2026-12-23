@@ -612,7 +612,12 @@
                     }
                 </div>
 
-                <small class="visit-meta">Visited by: {{ v.username }} on {{ v.visitDate }}</small>
+                <small class="visit-meta">
+                    Visited by: {{ v.username }}
+                    @if (isAuthenticated && v.visitDate) {
+                        <span>on {{ v.visitDate }}</span>
+                    }
+                </small>
 
                 @if (v.notes) {
                     <p class="visit-notes">{{ v.notes }}</p>

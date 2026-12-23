@@ -1989,4 +1989,50 @@ describe('TrackerComponent', () => {
         expect(hostEl.querySelectorAll('img').length).toBe(0);
         expect(hostEl.textContent).toContain(xssPayload);
     });
+
+    it('should hide the visited date unless the user is authenticated', async () => {
+        jest.spyOn(component, 'restoreSession').mockResolvedValue(undefined);
+        jest.spyOn(component, 'loadVisits').mockResolvedValue(undefined);
+        jest.spyOn(component, 'loadStats').mockResolvedValue(undefined);
+        component.loading = false;
+        component.authenticated = false;
+        component.visits = [
+            {
+                id: 1,
+                username: 'CharlieM312',
+                iataCode: 'HAM',
+                originIata: 'LHR',
+                destinationIata: 'HAM',
+                flightNumber: 'BA968',
+                distanceKm: 745,
+                airportName: 'Hamburg Airport',
+                city: 'Hamburg',
+                country: 'Germany',
+                visitDate: '2026-09-15',
+                notes: 'First flight logged'
+            }
+        ];
+
+        fixture.detectChanges();
+
+        const hostEl = fixture.nativeElement as HTMLElement;
+        expect(hostEl.querySelector('.visit-meta')?.textContent?.trim()).toBe('Visited by: CharlieM312');
+
+        component.loginUsername = 'CharlieM312';
+        component.loginPassword = 'secret-password';
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            headers: { get: jest.fn().mockReturnValue(null) },
+            json: jest.fn().mockResolvedValue({ success: true, username: 'CharlieM312' })
+        });
+        await component.onLogin();
+
+        expect(hostEl.querySelector('.visit-meta')?.textContent?.trim()).toBe(
+            'Visited by: CharlieM312 on 2026-09-15'
+        );
+
+        await component.onLogout();
+        expect(hostEl.querySelector('.visit-meta')?.textContent?.trim()).toBe('Visited by: CharlieM312');
+    });
 });
