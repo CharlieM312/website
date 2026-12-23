@@ -48,6 +48,6 @@
   "packageManager": "yarn@4.19.0",
   "resolutions": {
     "minimatch": "^11.0.19",
-    "glob": "^15.0.8"
+    "glob": "^15.0.9"
   }
 }
