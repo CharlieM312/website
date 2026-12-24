@@ -47,7 +47,7 @@
   },
   "packageManager": "yarn@4.19.0",
   "resolutions": {
-    "minimatch": "^11.0.19",
+    "minimatch": "^11.0.20",
     "glob": "^15.0.9"
   }
 }
