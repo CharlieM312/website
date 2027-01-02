@@ -4983,13 +4983,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:^15.0.19":
-  version: 15.0.19
-  resolution: "glob@npm:15.0.19"
+"glob@npm:^15.0.20":
+  version: 15.0.20
+  resolution: "glob@npm:15.0.20"
   dependencies:
-    minimatch: "npm:^11.0.30"
+    minimatch: "npm:^11.0.31"
     path-scurry: "npm:^4.1.8"
-  checksum: 10c0/fdca9adab6dc6ad0403b0a70e04970ddae9099e36ae8a2d0254a3924895617358f065eb22ae46543eaaed5a7cb2e7c5e5ec368d4199e473c34bcbfbbddd44056
+  checksum: 10c0/4991d7f2508db48658e54fe4786d2e500c1106698fc421856660e2fa71157f8548d7b1166d1c50324e657b9c88773960bd4c19290e1b47d3f8ba64fba0c8c97c
   languageName: node
   linkType: hard
 
